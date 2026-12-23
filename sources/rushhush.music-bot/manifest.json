@@ -1,0 +1,34 @@
+{
+  "id": "rushhush.music-bot",
+  "name": "Channel Music Bot",
+  "version": "0.1.0",
+  "apiVersion": 2,
+  "kind": "sidecar",
+  "platforms": ["server"],
+  "description": "Server-side channel music bot sidecar plugin supporting queue management, slash commands, SSRF-safe HTTP/local playback, and authenticated loopback Opus RTP injection.",
+  "author": {
+    "name": "RushHush"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/RushHush/rushhush-plugins",
+  "entrypoints": {
+    "linux-x86_64": "bin/linux-x86_64/rushhush-plugin-music-bot",
+    "linux-aarch64": "bin/linux-aarch64/rushhush-plugin-music-bot",
+    "windows-x86_64": "bin/windows-x86_64/rushhush-plugin-music-bot.exe",
+    "macos-aarch64": "bin/macos-aarch64/rushhush-plugin-music-bot"
+  },
+  "ui": {
+    "mode": "none"
+  },
+  "permissions": [
+    "message.read",
+    "message.send",
+    "net.http",
+    "net.local_loopback",
+    "ipc.control"
+  ],
+  "capabilities": [
+    "media.music_bot"
+  ],
+  "autoStart": false
+}

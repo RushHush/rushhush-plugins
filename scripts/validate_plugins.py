@@ -605,11 +605,20 @@ def validate_and_inspect_plugin(plugin_dir: Path) -> dict[str, Any]:
     }
 
     if kind == "sidecar":
-        cargo_data = _load_cargo_toml(plugin_dir)
-        info["bin"] = _resolve_cargo_artifact_name(cargo_data, "sidecar")
-        info["entrypoints"] = manifest["entrypoints"]
-        info["hasCargoToml"] = True
-        info["isWorkspaceMember"] = _is_workspace_member(plugin_dir)
+        if (plugin_dir / "Cargo.toml").is_file():
+            cargo_data = _load_cargo_toml(plugin_dir)
+            info["bin"] = _resolve_cargo_artifact_name(cargo_data, "sidecar")
+            info["entrypoints"] = manifest["entrypoints"]
+            info["hasCargoToml"] = True
+            info["hasGoMod"] = False
+            info["isWorkspaceMember"] = _is_workspace_member(plugin_dir)
+        elif (plugin_dir / "go.mod").is_file() and not (plugin_dir / "go.mod").is_symlink():
+            info["entrypoints"] = manifest["entrypoints"]
+            info["hasCargoToml"] = False
+            info["hasGoMod"] = True
+            info["isWorkspaceMember"] = False
+        else:
+            raise ValidationError(f"{plugin_dir.as_posix()}: sidecar plugin missing Cargo.toml or go.mod")
     elif kind == "wasm":
         info["entrypoint"] = manifest["entrypoint"]
         cargo_path = plugin_dir / "Cargo.toml"
