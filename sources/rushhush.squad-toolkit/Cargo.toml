@@ -1,0 +1,18 @@
+[package]
+name = "rushhush-plugin-squad-toolkit"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Official cross-platform Wasm plugin for RushHush (roll, team, pick, timer)."
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
