@@ -26,6 +26,11 @@ jobs:
             pkg-config \
             libasound2-dev
 
+      - name: Use short CARGO_TARGET_DIR on Windows (avoid os error 206)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "CARGO_TARGET_DIR=D:\t" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 

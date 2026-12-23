@@ -1,6 +1,5 @@
 target/
 dist/
-_site/
 *.key
 *.pem
 *.seed
