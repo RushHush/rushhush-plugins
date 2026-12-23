@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-rh-theme="graphite-dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'">
+  <title>RushHush Soundboard</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="sb-shell">
+    <header class="sb-header">
+      <div class="sb-title-group">
+        <div class="sb-logo" aria-hidden="true">SB</div>
+        <div>
+          <h1 class="sb-title">Soundboard 音效台</h1>
+          <p class="sb-subtitle">WebAudio 实时合成 · 零外部依赖 · 本地 / 频道同步</p>
+        </div>
+      </div>
+      <div class="sb-status-group" role="status" aria-live="polite">
+        <span id="badge-env" class="sb-badge sb-badge-preview">预览模式</span>
+        <span id="badge-channel" class="sb-badge sb-badge-neutral">未连接频道</span>
+        <span id="badge-voice" class="sb-badge sb-badge-neutral">语音未加入</span>
+      </div>
+    </header>
+
+    <div id="banner" class="sb-banner" role="alert" hidden></div>
+
+    <section class="sb-toolbar" aria-label="播放与同步控制">
+      <div class="sb-control-group">
+        <span class="sb-control-label">触发模式</span>
+        <div class="sb-segmented" role="group" aria-label="触发模式切换">
+          <button id="mode-local" type="button" class="sb-seg-btn is-active" aria-pressed="true">本地试听</button>
+          <button id="mode-sync" type="button" class="sb-seg-btn" aria-pressed="false">频道同步</button>
+        </div>
+      </div>
+
+      <div class="sb-control-group">
+        <button id="btn-autoplay" type="button" class="sb-toggle is-active" aria-pressed="true" title="收到同频道其他成员发送的音效标记时自动播放">
+          自动播报: 开
+        </button>
+        <button id="btn-mute" type="button" class="sb-toggle" aria-pressed="false" title="静音全部音效输出">
+          静音: 关
+        </button>
+        <button id="btn-stop" type="button" class="sb-btn sb-btn-secondary" title="停止当前正在播放的音效">
+          停止
+        </button>
+      </div>
+
+      <div class="sb-control-group sb-control-grow">
+        <label for="volume-slider" class="sb-control-label">音量</label>
+        <input id="volume-slider" class="sb-range" type="range" min="0" max="100" step="1" value="75">
+        <span id="volume-value" class="sb-mono sb-metric">75%</span>
+      </div>
+
+      <div class="sb-control-group">
+        <label for="cooldown-select" class="sb-control-label">冷却</label>
+        <select id="cooldown-select" class="sb-select">
+          <option value="500">0.5s</option>
+          <option value="1000" selected>1.0s</option>
+          <option value="1500">1.5s</option>
+          <option value="3000">3.0s</option>
+        </select>
+      </div>
+    </section>
+
+    <nav class="sb-categories" aria-label="音效分类">
+      <button type="button" class="sb-chip is-active" data-category="all" aria-pressed="true">全部</button>
+      <button type="button" class="sb-chip" data-category="hype" aria-pressed="false">燃场</button>
+      <button type="button" class="sb-chip" data-category="reaction" aria-pressed="false">反应</button>
+      <button type="button" class="sb-chip" data-category="cue" aria-pressed="false">提示</button>
+      <button type="button" class="sb-chip" data-category="custom" aria-pressed="false">自定义</button>
+      <span class="sb-hotkey-hint">快捷键: 1–9, 0 触发内置音效</span>
+    </nav>
+
+    <main class="sb-main">
+      <section aria-label="音效垫网格">
+        <div id="pad-grid" class="sb-grid"></div>
+        <p id="pad-empty" class="sb-empty" hidden>当前分类暂无音效，点击下方「导入本地音频」添加自定义音效。</p>
+      </section>
+
+      <section class="sb-panel" aria-label="导入自定义短音频与存储配额">
+        <div class="sb-panel-header">
+          <div>
+            <h2 class="sb-panel-title">导入本地短音频</h2>
+            <p class="sb-panel-desc">原始文件 ≤ 45 KiB（Base64 编码后 ≤ 64 KiB/键），建议时长 ≤ 6s，持久化于插件专属 <code>storage.kv</code>。</p>
+          </div>
+          <div class="sb-quota" aria-label="storage.kv 配额使用情况">
+            <div class="sb-quota-text">
+              <span>存储配额</span>
+              <span id="quota-label" class="sb-mono">0 B / 1.00 MiB (0%)</span>
+            </div>
+            <div class="sb-progress-track">
+              <div id="quota-bar" class="sb-progress-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sb-import-row">
+          <div class="sb-import-field">
+            <label for="import-name" class="sb-control-label">名称（可选）</label>
+            <input id="import-name" class="sb-input" type="text" maxlength="32" placeholder="默认使用文件名">
+          </div>
+          <label for="import-input" class="sb-btn sb-btn-primary sb-file-label">
+            选择音频文件
+          </label>
+          <input id="import-input" class="sb-visually-hidden" type="file" accept="audio/*">
+        </div>
+        <p id="import-status" class="sb-import-status" role="status" aria-live="polite">支持 MP3 / WAV / OGG / WebM 等 WebAudio 可解码格式，导入后自动保存到本机插件空间。</p>
+      </section>
+
+      <section class="sb-panel sb-log-panel" aria-label="播放与同步记录">
+        <div class="sb-panel-header sb-log-header">
+          <h2 class="sb-panel-title">最近播报</h2>
+          <button id="btn-clear-log" type="button" class="sb-btn sb-btn-ghost">清空</button>
+        </div>
+        <ul id="log-list" class="sb-log-list"></ul>
+        <p id="log-empty" class="sb-log-empty">暂无记录，点击任意音效垫开始试听或频道同步。</p>
+      </section>
+    </main>
+  </div>
+
+  <script src="sounds.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

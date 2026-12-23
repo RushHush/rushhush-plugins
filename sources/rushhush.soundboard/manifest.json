@@ -1,0 +1,35 @@
+{
+  "apiVersion": 2,
+  "id": "rushhush.soundboard",
+  "name": "Soundboard",
+  "version": "0.1.0",
+  "kind": "web-extension",
+  "platforms": [
+    "desktop"
+  ],
+  "description": "开黑音效台插件：内置 10 个 WebAudio 实时合成音效垫，支持本地短音频导入与频道同步播报（严格 CSP 与 graphite-dark 主题适配）。",
+  "author": {
+    "name": "RushHush",
+    "url": "https://github.com/RushHush"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/RushHush/rushhush-plugins",
+  "ui": {
+    "mode": "webview",
+    "entry": "ui/index.html",
+    "slots": [
+      "WorkspaceCustomTab",
+      "VoiceDockAction",
+      "SettingsPluginPanel"
+    ]
+  },
+  "permissions": [
+    "voice.state",
+    "channel.read",
+    "message.read",
+    "message.send",
+    "storage.kv",
+    "ui.slots"
+  ],
+  "autoStart": false
+}
