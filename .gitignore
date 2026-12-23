@@ -1,0 +1,11 @@
+target/
+dist/
+_site/
+*.key
+*.pem
+*.seed
+*_private.json
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

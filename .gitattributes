@@ -1,0 +1,6 @@
+plugins/** -text
+*.rhplugin binary
+*.ico binary
+schemas/*.json text eol=lf
+keys/*.json text eol=lf
+index.json text eol=lf

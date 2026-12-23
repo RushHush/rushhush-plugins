@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rushhush.github.io/rushhush-docs/schemas/plugin-manifest-v1.schema.json",
+  "title": "RushHush Plugin Manifest (apiVersion 1, legacy)",
+  "description": "Frozen description of the V1 sidecar manifest defined in specs/plugin-architecture.md section 3.1. Kept permissive (unknown fields allowed) because V1 hosts ignore unknown fields. V1 manifests are normalized to V2 as described in specs/plugin-package-and-registry.md section 5.",
+  "type": "object",
+  "required": ["id", "name", "version", "apiVersion", "entrypoints"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._-]{1,64}$" },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "apiVersion": { "const": 1 },
+    "kind": { "const": "sidecar" },
+    "entrypoints": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "sha256": {
+      "description": "Optional per-target binary digest (hex, case-insensitive).",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9A-Fa-f]{64}$" }
+    },
+    "capabilities": { "type": "array", "items": { "type": "string" } },
+    "permissions": { "type": "array", "items": { "type": "string" } },
+    "uiSlots": { "type": "array", "items": { "type": "string" } },
+    "autoStart": { "type": "boolean" }
+  },
+  "additionalProperties": true
+}

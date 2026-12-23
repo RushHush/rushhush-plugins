@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rushhush.github.io/rushhush-docs/schemas/plugin-registry-index.schema.json",
+  "title": "RushHush Plugin Registry Index (index.json)",
+  "description": "Plugin registry index. Normative text: specs/plugin-package-and-registry.md section 6-7.",
+  "type": "object",
+  "required": ["schemaVersion", "registryName", "updatedAt", "plugins"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "registryName": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "updatedAt": { "$ref": "#/$defs/utcTimestamp" },
+    "homepage": { "type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 512 },
+    "signingKeys": {
+      "description": "Informational key list. Hosts MUST NOT auto-trust 'active' keys from here; entries with status 'revoked' ARE honored (revocation can only reduce trust).",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["keyId", "publicKey", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "keyId": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+          "publicKey": { "type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$" },
+          "name": { "type": "string", "maxLength": 80 },
+          "status": { "enum": ["active", "revoked"] },
+          "revokedAt": { "$ref": "#/$defs/utcTimestamp" }
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": { "$ref": "#/$defs/pluginEntry" }
+    }
+  },
+  "$defs": {
+    "utcTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "semver": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "pluginEntry": {
+      "description": "One (id, version) release. (id, version) pairs MUST be unique inside plugins[].",
+      "type": "object",
+      "required": ["id", "name", "version", "apiVersion", "kind", "platforms", "downloadUrl", "sha256", "size", "keyId"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9._-]{1,64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "version": { "$ref": "#/$defs/semver" },
+        "apiVersion": { "enum": [1, 2] },
+        "kind": { "enum": ["wasm", "web-extension", "sidecar"] },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "enum": ["server", "desktop", "web", "mobile"] }
+        },
+        "targets": {
+          "description": "kind=sidecar: <os>-<arch> targets contained in the package; lets clients skip incompatible downloads.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^(windows|linux|macos)-(x86_64|aarch64)$" }
+        },
+        "summary": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "author": { "type": "string", "maxLength": 80 },
+        "license": { "type": "string", "maxLength": 128 },
+        "homepage": { "type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 512 },
+        "permissions": {
+          "description": "Copy of manifest.permissions for pre-install display. Authoritative value is the signed manifest; mismatch => PLUGIN_INDEX_MISMATCH.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        },
+        "downloadUrl": {
+          "description": "Absolute http(s) URL, or a relative reference resolved against the index.json URL. Other schemes are forbidden. Plain http is only honored under the registry URL rules of the spec.",
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(https?://[^\\s]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!//)[^\\s:]+)$"
+        },
+        "sha256": {
+          "description": "Lowercase hex SHA-256 of the entire .rhplugin file.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": { "type": "integer", "minimum": 1, "maximum": 134217728 },
+        "keyId": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "publishedAt": { "$ref": "#/$defs/utcTimestamp" },
+        "minDesktopVersion": { "$ref": "#/$defs/semver" },
+        "minServerVersion": { "$ref": "#/$defs/semver" },
+        "yanked": { "type": "boolean", "default": false }
+      }
+    }
+  }
+}

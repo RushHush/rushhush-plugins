@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rushhush.github.io/rushhush-docs/schemas/plugin-manifest-v2.schema.json",
+  "title": "RushHush Plugin Manifest (apiVersion 2)",
+  "description": "manifest.json of a .rhplugin package, apiVersion 2. Normative text: specs/plugin-package-and-registry.md. Legacy apiVersion 1 manifests are validated by plugin-manifest-v1.schema.json and normalized per section 5 of the spec.",
+  "type": "object",
+  "required": ["id", "name", "version", "apiVersion", "kind", "platforms"],
+  "properties": {
+    "id": { "$ref": "#/$defs/pluginId" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "version": { "$ref": "#/$defs/semver" },
+    "apiVersion": { "const": 2 },
+    "kind": {
+      "description": "audio-dsp is reserved for V2.5 and MUST NOT be accepted by Phase 2A hosts.",
+      "enum": ["wasm", "web-extension", "sidecar"]
+    },
+    "platforms": {
+      "description": "Hosts that may load this plugin. web/mobile are reserved; Phase 2A hosts MUST treat them as unsupported.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "enum": ["server", "desktop", "web", "mobile"] }
+    },
+    "description": { "type": "string", "maxLength": 1000 },
+    "author": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "url": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 512 }
+      }
+    },
+    "license": { "type": "string", "minLength": 1, "maxLength": 128, "description": "SPDX license expression." },
+    "homepage": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 512 },
+    "minDesktopVersion": { "$ref": "#/$defs/semver" },
+    "minServerVersion": { "$ref": "#/$defs/semver" },
+    "entrypoint": {
+      "description": "kind=wasm only: path of the .wasm module inside the package.",
+      "$ref": "#/$defs/packagePath"
+    },
+    "entrypoints": {
+      "description": "kind=sidecar only: <os>-<arch> -> executable path inside the package.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/targetKey" },
+      "additionalProperties": { "$ref": "#/$defs/packagePath" }
+    },
+    "ui": {
+      "type": "object",
+      "required": ["mode"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["none", "declarative", "canvas", "webview"] },
+        "entry": { "$ref": "#/$defs/packagePath" },
+        "slots": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 16,
+          "items": {
+            "enum": [
+              "SettingsPluginPanel",
+              "VoiceDockAction",
+              "OverlayBadge",
+              "WorkspaceCustomTab",
+              "ChannelContextMenu",
+              "MemberContextMenu",
+              "OverlayRow",
+              "StandaloneWindow"
+            ]
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "webview" } }, "required": ["mode"] },
+          "then": { "required": ["entry"] },
+          "else": { "not": { "required": ["entry"] } }
+        }
+      ]
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 32,
+      "items": {
+        "enum": [
+          "voice.state",
+          "channel.read",
+          "message.read",
+          "message.send",
+          "storage.kv",
+          "ui.slots",
+          "net.http",
+          "ipc.control",
+          "net.local_loopback"
+        ]
+      }
+    },
+    "capabilities": {
+      "description": "Dynamic capability identifiers advertised to the server (auth.hello / session.capabilities_update) while the plugin is active.",
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 32,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$", "maxLength": 64 }
+    },
+    "fallback": {
+      "type": "object",
+      "required": ["missingBehavior"],
+      "additionalProperties": false,
+      "properties": {
+        "missingBehavior": { "enum": ["degrade", "disable", "block"] },
+        "degradeTo": { "enum": ["sfu"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "missingBehavior": { "const": "degrade" } }, "required": ["missingBehavior"] },
+          "then": { "required": ["degradeTo"] },
+          "else": { "not": { "required": ["degradeTo"] } }
+        }
+      ]
+    },
+    "limits": {
+      "description": "kind=wasm only: requested sandbox limits; hosts clamp to their own maxima.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxMemoryMiB": { "type": "integer", "minimum": 1, "maximum": 512 },
+        "maxFuelPerCall": { "type": "integer", "minimum": 1000, "maximum": 9007199254740991 }
+      }
+    },
+    "autoStart": { "type": "boolean", "default": false }
+  },
+  "patternProperties": {
+    "^x-[a-z0-9-]+$": { "description": "Vendor extension, ignored by hosts." }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "wasm" } }, "required": ["kind"] },
+      "then": {
+        "required": ["entrypoint"],
+        "not": { "anyOf": [{ "required": ["entrypoints"] }] },
+        "properties": {
+          "platforms": { "items": { "enum": ["server", "desktop", "web", "mobile"] } },
+          "ui": { "properties": { "mode": { "enum": ["none", "declarative", "canvas"] } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "web-extension" } }, "required": ["kind"] },
+      "then": {
+        "required": ["ui"],
+        "not": { "anyOf": [{ "required": ["entrypoint"] }, { "required": ["entrypoints"] }, { "required": ["limits"] }] },
+        "properties": {
+          "platforms": { "items": { "enum": ["desktop"] } },
+          "ui": { "properties": { "mode": { "const": "webview" } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "sidecar" } }, "required": ["kind"] },
+      "then": {
+        "required": ["entrypoints"],
+        "not": { "anyOf": [{ "required": ["entrypoint"] }, { "required": ["limits"] }] },
+        "properties": {
+          "platforms": { "items": { "enum": ["server", "desktop"] } },
+          "ui": { "properties": { "mode": { "enum": ["none", "declarative", "canvas"] } } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "pluginId": {
+      "description": "Lowercase [a-z0-9._-], 1..64 chars, starts with [a-z0-9], no '..'. Strict subset of the V1 sanitize_plugin_id rule.",
+      "type": "string",
+      "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "semver": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "targetKey": {
+      "type": "string",
+      "pattern": "^(windows|linux|macos)-(x86_64|aarch64)$"
+    },
+    "packagePath": {
+      "description": "Relative POSIX path inside the .rhplugin archive: no leading '/', no backslash, no drive letter, no '.'/'..' segments, no control characters.",
+      "type": "string",
+      "pattern": "^(?![A-Za-z]:)(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)[^\\u0000-\\u001F]{1,240}$"
+    }
+  }
+}

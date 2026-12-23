@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rushhush.github.io/rushhush-docs/schemas/plugin-hashes.schema.json",
+  "title": "RushHush Plugin Package Hashes (hashes.json)",
+  "description": "Per-file SHA-256 digests of a .rhplugin package. Lists every archive entry except hashes.json and signature.json (manifest.json MUST be listed). Normative text: specs/plugin-package-and-registry.md section 3.",
+  "type": "object",
+  "required": ["schemaVersion", "algorithm", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "algorithm": { "const": "sha256" },
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 4096,
+      "required": ["manifest.json"],
+      "propertyNames": {
+        "pattern": "^(?![A-Za-z]:)(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*/$)[^\\u0000-\\u001F]{1,240}$",
+        "not": { "enum": ["hashes.json", "signature.json"] }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["sha256", "size"],
+        "additionalProperties": false,
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size": { "type": "integer", "minimum": 0, "maximum": 268435456 }
+        }
+      }
+    }
+  }
+}

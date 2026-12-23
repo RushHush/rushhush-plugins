@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "sources/rushhush.easytier",
+    "sources/rushhush.screenshare",
+]
+default-members = [
+    "sources/rushhush.easytier",
+    "sources/rushhush.screenshare",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+rushhush-core = { git = "https://github.com/RushHush/rushhush-desktop.git", branch = "main", default-features = false }
+embed-resource = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }

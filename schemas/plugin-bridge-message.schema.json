@@ -1,0 +1,548 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rushhush.github.io/rushhush-docs/schemas/plugin-bridge-message.schema.json",
+  "title": "RushHushPluginBridge wire message (bridge protocol 1)",
+  "description": "One JSON text exchanged between a web-extension window and the Desktop host over RushHushPluginBridge. Normative text: specs/plugin-bridge-sdk.md. Requests are validated per method (params); events per event name (data). Response results are typed in $defs (*Result / data types) for documentation and SDK typings but are not discriminated by this schema because responses do not repeat the method name.",
+  "type": "object",
+  "x-rushhush-bridge-version": 1,
+  "x-rushhush-method-permissions": {
+    "host.getContext": "core",
+    "bridge.cancel": "core",
+    "window.setTitle": "core",
+    "window.close": "core",
+    "voice.getState": "voice.state",
+    "channel.getCurrent": "channel.read",
+    "channel.list": "channel.read",
+    "message.list": "message.read",
+    "message.send": "message.send",
+    "storage.get": "storage.kv",
+    "storage.set": "storage.kv",
+    "storage.delete": "storage.kv",
+    "storage.keys": "storage.kv",
+    "ui.updateSlot": "ui.slots",
+    "ui.toast": "ui.slots",
+    "net.fetch": "net.http"
+  },
+  "x-rushhush-event-permissions": {
+    "theme.changed": "core",
+    "window.visibilityChanged": "core",
+    "bridge.closing": "core",
+    "voice.stateChanged": "voice.state",
+    "voice.speakingChanged": "voice.state",
+    "channel.currentChanged": "channel.read",
+    "message.created": "message.read",
+    "message.updated": "message.read",
+    "ui.slotActivated": "ui.slots"
+  },
+  "x-rushhush-unexposed-permissions": ["ipc.control", "net.local_loopback"],
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/response" },
+    { "$ref": "#/$defs/event" }
+  ],
+  "$defs": {
+    "requestId": {
+      "description": "Caller-chosen correlation id, unique among the window's in-flight requests.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "errorCode": {
+      "description": "PLUGIN_BRIDGE_* code, or a pass-through REST error code from specs/error-codes.md.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+    },
+    "permission": {
+      "description": "Bridge-exposed subset of the docs#1 permission whitelist (ipc.control / net.local_loopback are sidecar-only).",
+      "enum": ["voice.state", "channel.read", "message.read", "message.send", "storage.kv", "ui.slots", "net.http"]
+    },
+    "slot": {
+      "enum": [
+        "SettingsPluginPanel",
+        "VoiceDockAction",
+        "OverlayBadge",
+        "WorkspaceCustomTab",
+        "ChannelContextMenu",
+        "MemberContextMenu",
+        "OverlayRow",
+        "StandaloneWindow"
+      ]
+    },
+    "entityId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+    "storageKey": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
+    "noParams": { "type": "object", "maxProperties": 0 },
+
+    "request": {
+      "type": "object",
+      "required": ["rhb", "type", "id", "method"],
+      "additionalProperties": false,
+      "properties": {
+        "rhb": { "const": 1 },
+        "type": { "const": "request" },
+        "id": { "$ref": "#/$defs/requestId" },
+        "method": {
+          "enum": [
+            "host.getContext",
+            "bridge.cancel",
+            "window.setTitle",
+            "window.close",
+            "voice.getState",
+            "channel.getCurrent",
+            "channel.list",
+            "message.list",
+            "message.send",
+            "storage.get",
+            "storage.set",
+            "storage.delete",
+            "storage.keys",
+            "ui.updateSlot",
+            "ui.toast",
+            "net.fetch"
+          ]
+        },
+        "params": { "type": "object" },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000 }
+      },
+      "allOf": [
+        { "if": { "properties": { "method": { "const": "host.getContext" } }, "required": ["method"] }, "then": { "properties": { "params": { "$ref": "#/$defs/noParams" } } } },
+        { "if": { "properties": { "method": { "const": "bridge.cancel" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.bridge.cancel" } } } },
+        { "if": { "properties": { "method": { "const": "window.setTitle" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.window.setTitle" } } } },
+        { "if": { "properties": { "method": { "const": "window.close" } }, "required": ["method"] }, "then": { "properties": { "params": { "$ref": "#/$defs/noParams" } } } },
+        { "if": { "properties": { "method": { "const": "voice.getState" } }, "required": ["method"] }, "then": { "properties": { "params": { "$ref": "#/$defs/noParams" } } } },
+        { "if": { "properties": { "method": { "const": "channel.getCurrent" } }, "required": ["method"] }, "then": { "properties": { "params": { "$ref": "#/$defs/noParams" } } } },
+        { "if": { "properties": { "method": { "const": "channel.list" } }, "required": ["method"] }, "then": { "properties": { "params": { "$ref": "#/$defs/noParams" } } } },
+        { "if": { "properties": { "method": { "const": "message.list" } }, "required": ["method"] }, "then": { "properties": { "params": { "$ref": "#/$defs/params.message.list" } } } },
+        { "if": { "properties": { "method": { "const": "message.send" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.message.send" } } } },
+        { "if": { "properties": { "method": { "const": "storage.get" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.storage.key" } } } },
+        { "if": { "properties": { "method": { "const": "storage.set" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.storage.set" } } } },
+        { "if": { "properties": { "method": { "const": "storage.delete" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.storage.key" } } } },
+        { "if": { "properties": { "method": { "const": "storage.keys" } }, "required": ["method"] }, "then": { "properties": { "params": { "$ref": "#/$defs/params.storage.keys" } } } },
+        { "if": { "properties": { "method": { "const": "ui.updateSlot" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.ui.updateSlot" } } } },
+        { "if": { "properties": { "method": { "const": "ui.toast" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.ui.toast" } } } },
+        { "if": { "properties": { "method": { "const": "net.fetch" } }, "required": ["method"] }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/params.net.fetch" } } } }
+      ]
+    },
+
+    "response": {
+      "type": "object",
+      "required": ["rhb", "type", "id", "ok"],
+      "additionalProperties": false,
+      "properties": {
+        "rhb": { "const": 1 },
+        "type": { "const": "response" },
+        "id": { "$ref": "#/$defs/requestId" },
+        "ok": { "type": "boolean" },
+        "result": { "description": "Method result (any JSON value); see the *Result $defs and specs/plugin-bridge-sdk.md section 4." },
+        "error": { "$ref": "#/$defs/error" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+          "then": { "required": ["result"], "not": { "required": ["error"] } },
+          "else": { "required": ["error"], "not": { "required": ["result"] } }
+        }
+      ]
+    },
+
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/errorCode" },
+        "message": { "type": "string", "maxLength": 1000 },
+        "retryable": { "type": "boolean", "default": false },
+        "details": { "type": "object" }
+      }
+    },
+
+    "event": {
+      "type": "object",
+      "required": ["rhb", "type", "event", "seq", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "rhb": { "const": 1 },
+        "type": { "const": "event" },
+        "event": {
+          "enum": [
+            "theme.changed",
+            "window.visibilityChanged",
+            "bridge.closing",
+            "voice.stateChanged",
+            "voice.speakingChanged",
+            "channel.currentChanged",
+            "message.created",
+            "message.updated",
+            "ui.slotActivated"
+          ]
+        },
+        "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "data": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "event": { "const": "theme.changed" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/theme" } } } },
+        { "if": { "properties": { "event": { "const": "window.visibilityChanged" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/data.window.visibilityChanged" } } } },
+        { "if": { "properties": { "event": { "const": "bridge.closing" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/data.bridge.closing" } } } },
+        { "if": { "properties": { "event": { "const": "voice.stateChanged" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/voiceState" } } } },
+        { "if": { "properties": { "event": { "const": "voice.speakingChanged" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/data.voice.speakingChanged" } } } },
+        { "if": { "properties": { "event": { "const": "channel.currentChanged" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/channelResult" } } } },
+        { "if": { "properties": { "event": { "const": "message.created" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/messageResult" } } } },
+        { "if": { "properties": { "event": { "const": "message.updated" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/messageResult" } } } },
+        { "if": { "properties": { "event": { "const": "ui.slotActivated" } }, "required": ["event"] }, "then": { "properties": { "data": { "$ref": "#/$defs/data.ui.slotActivated" } } } }
+      ]
+    },
+
+    "params.bridge.cancel": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": { "id": { "$ref": "#/$defs/requestId" } }
+    },
+    "params.window.setTitle": {
+      "type": "object",
+      "required": ["title"],
+      "additionalProperties": false,
+      "properties": { "title": { "type": "string", "minLength": 1, "maxLength": 80 } }
+    },
+    "params.message.list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "before": { "$ref": "#/$defs/entityId" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 50 }
+      }
+    },
+    "params.message.send": {
+      "type": "object",
+      "required": ["content"],
+      "additionalProperties": false,
+      "properties": { "content": { "type": "string", "minLength": 1, "maxLength": 2000 } }
+    },
+    "params.storage.key": {
+      "type": "object",
+      "required": ["key"],
+      "additionalProperties": false,
+      "properties": { "key": { "$ref": "#/$defs/storageKey" } }
+    },
+    "params.storage.set": {
+      "type": "object",
+      "required": ["key", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "$ref": "#/$defs/storageKey" },
+        "value": { "description": "Any JSON value; serialized size <= 64 KiB (host-enforced)." }
+      }
+    },
+    "params.storage.keys": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "prefix": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]*$" } }
+    },
+    "params.ui.updateSlot": {
+      "type": "object",
+      "required": ["slot"],
+      "minProperties": 2,
+      "additionalProperties": false,
+      "properties": {
+        "slot": { "$ref": "#/$defs/slot" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "tooltip": { "type": "string", "maxLength": 120 },
+        "badge": { "type": ["string", "null"], "maxLength": 8 }
+      }
+    },
+    "params.ui.toast": {
+      "type": "object",
+      "required": ["message"],
+      "additionalProperties": false,
+      "properties": {
+        "message": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "level": { "enum": ["info", "success", "warning", "error"], "default": "info" }
+      }
+    },
+    "params.net.fetch": {
+      "type": "object",
+      "required": ["url"],
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^\\s/?#@\\\\\\x00-\\x1F\\x7F]+(?:[/?][^\\s#\\\\\\x00-\\x1F\\x7F]*)?$" },
+        "method": { "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], "default": "GET" },
+        "headers": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": { "type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$" },
+          "additionalProperties": { "type": "string", "maxLength": 4096 }
+        },
+        "body": { "type": "string", "maxLength": 1398104 },
+        "bodyEncoding": { "enum": ["utf8", "base64"], "default": "utf8" },
+        "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 30000, "default": 15000 }
+      }
+    },
+
+    "data.window.visibilityChanged": {
+      "type": "object",
+      "required": ["visible", "focused"],
+      "additionalProperties": false,
+      "properties": { "visible": { "type": "boolean" }, "focused": { "type": "boolean" } }
+    },
+    "data.bridge.closing": {
+      "type": "object",
+      "required": ["reason"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "enum": [
+            "user_closed",
+            "plugin_requested",
+            "plugin_disabled",
+            "plugin_updated",
+            "permission_revoked",
+            "room_plugin_removed",
+            "server_disconnected",
+            "host_shutdown"
+          ]
+        }
+      }
+    },
+    "data.voice.speakingChanged": {
+      "type": "object",
+      "required": ["channelId", "speakerIds"],
+      "additionalProperties": false,
+      "properties": {
+        "channelId": { "$ref": "#/$defs/entityId" },
+        "speakerIds": { "type": "array", "uniqueItems": true, "maxItems": 256, "items": { "$ref": "#/$defs/entityId" } }
+      }
+    },
+    "data.ui.slotActivated": {
+      "type": "object",
+      "required": ["slot"],
+      "additionalProperties": false,
+      "properties": {
+        "slot": { "$ref": "#/$defs/slot" },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "channelId": { "$ref": "#/$defs/entityId" },
+            "userId": { "$ref": "#/$defs/entityId" }
+          }
+        }
+      }
+    },
+
+    "hostContextResult": {
+      "description": "Result of host.getContext (bridge handshake).",
+      "type": "object",
+      "required": ["bridgeVersion", "plugin", "grantedPermissions", "launch", "host", "locale", "theme"],
+      "additionalProperties": false,
+      "properties": {
+        "bridgeVersion": { "const": 1 },
+        "plugin": {
+          "type": "object",
+          "required": ["id", "version", "name"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9._-]{0,63}$" },
+            "version": { "type": "string", "maxLength": 64 },
+            "name": { "type": "string", "minLength": 1, "maxLength": 80 }
+          }
+        },
+        "grantedPermissions": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/permission" } },
+        "launch": {
+          "type": "object",
+          "required": ["source"],
+          "additionalProperties": false,
+          "properties": {
+            "source": { "enum": ["user", "roomPlugin"] },
+            "slot": { "$ref": "#/$defs/slot" }
+          }
+        },
+        "host": {
+          "type": "object",
+          "required": ["app", "version", "os"],
+          "additionalProperties": false,
+          "properties": {
+            "app": { "const": "rushhush-desktop" },
+            "version": { "type": "string", "maxLength": 64 },
+            "os": { "enum": ["windows", "macos", "linux"] }
+          }
+        },
+        "locale": { "type": "string", "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$" },
+        "theme": { "$ref": "#/$defs/theme" }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "required": ["name", "variables"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "enum": ["graphite-dark"] },
+        "variables": { "$ref": "#/$defs/themeVariables" }
+      }
+    },
+    "themeVariables": {
+      "description": "Host-injected CSS custom properties (specs/plugin-bridge-sdk.md section 6). New variables may be added without a bridge version bump.",
+      "type": "object",
+      "propertyNames": { "type": "string", "pattern": "^--rh-[a-z0-9-]+$" },
+      "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "required": [
+        "--rh-bg-rail",
+        "--rh-bg-input",
+        "--rh-bg-recessed",
+        "--rh-bg-panel",
+        "--rh-bg-canvas",
+        "--rh-bg-surface",
+        "--rh-bg-hover",
+        "--rh-bg-button",
+        "--rh-bg-popover",
+        "--rh-opacity-hover",
+        "--rh-opacity-active",
+        "--rh-line-divider",
+        "--rh-border-subtle",
+        "--rh-border-strong",
+        "--rh-text-primary",
+        "--rh-text-secondary",
+        "--rh-text-muted",
+        "--rh-text-disabled",
+        "--rh-brand-fill",
+        "--rh-brand-text",
+        "--rh-brand-h",
+        "--rh-status-p2p",
+        "--rh-status-p2p-soft",
+        "--rh-accent-sfu",
+        "--rh-accent-sfu-soft",
+        "--rh-status-relay",
+        "--rh-status-relay-soft",
+        "--rh-status-danger",
+        "--rh-status-danger-soft",
+        "--rh-status-danger-fill",
+        "--rh-font-family",
+        "--rh-font-family-mono",
+        "--rh-font-size",
+        "--rh-radius-sm",
+        "--rh-radius-md",
+        "--rh-radius-lg",
+        "--rh-shadow-popover"
+      ]
+    },
+    "voiceMember": {
+      "type": "object",
+      "required": ["userId", "displayName", "muted", "deafened", "serverMuted", "speaking"],
+      "additionalProperties": false,
+      "properties": {
+        "userId": { "$ref": "#/$defs/entityId" },
+        "displayName": { "type": "string", "maxLength": 64 },
+        "muted": { "type": "boolean" },
+        "deafened": { "type": "boolean" },
+        "serverMuted": { "type": "boolean" },
+        "speaking": { "type": "boolean" }
+      }
+    },
+    "voiceState": {
+      "description": "Result of voice.getState and data of voice.stateChanged.",
+      "type": "object",
+      "required": ["inVoice", "channelId", "activeTransport", "self", "members"],
+      "additionalProperties": false,
+      "properties": {
+        "inVoice": { "type": "boolean" },
+        "channelId": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "activeTransport": { "enum": ["sfu", "p2p_direct", "p2p_relayed", null] },
+        "self": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/voiceMember" }] },
+        "members": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/voiceMember" } }
+      }
+    },
+    "channelSummary": {
+      "type": "object",
+      "required": ["id", "name", "kind", "parentId", "hasPassword"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/entityId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "kind": { "enum": ["category", "voice", "text"] },
+        "parentId": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "userLimit": { "type": "integer", "minimum": 0 },
+        "hasPassword": { "type": "boolean" }
+      }
+    },
+    "channelResult": {
+      "description": "Result of channel.getCurrent and data of channel.currentChanged.",
+      "type": "object",
+      "required": ["channel"],
+      "additionalProperties": false,
+      "properties": { "channel": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/channelSummary" }] } }
+    },
+    "channelListResult": {
+      "type": "object",
+      "required": ["channels"],
+      "additionalProperties": false,
+      "properties": { "channels": { "type": "array", "items": { "$ref": "#/$defs/channelSummary" } } }
+    },
+    "messageSummary": {
+      "type": "object",
+      "required": ["id", "channelId", "authorId", "authorDisplayName", "content", "pinned", "attachments", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/entityId" },
+        "channelId": { "$ref": "#/$defs/entityId" },
+        "authorId": { "$ref": "#/$defs/entityId" },
+        "authorDisplayName": { "type": "string", "maxLength": 64 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "pinned": { "type": "boolean" },
+        "attachments": {
+          "description": "Metadata only; download URLs are never exposed to plugins.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "filename", "contentType", "size", "isImage"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/entityId" },
+              "filename": { "type": "string", "maxLength": 255 },
+              "contentType": { "type": "string", "maxLength": 255 },
+              "size": { "type": "integer", "minimum": 0 },
+              "isImage": { "type": "boolean" }
+            }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "messageResult": {
+      "description": "Result of message.send and data of message.created / message.updated.",
+      "type": "object",
+      "required": ["message"],
+      "additionalProperties": false,
+      "properties": { "message": { "$ref": "#/$defs/messageSummary" } }
+    },
+    "messageListResult": {
+      "type": "object",
+      "required": ["messages"],
+      "additionalProperties": false,
+      "properties": { "messages": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/messageSummary" } } }
+    },
+    "storageGetResult": {
+      "type": "object",
+      "required": ["value"],
+      "additionalProperties": false,
+      "properties": { "value": { "description": "Stored JSON value, or null when the key does not exist." } }
+    },
+    "storageKeysResult": {
+      "type": "object",
+      "required": ["keys"],
+      "additionalProperties": false,
+      "properties": { "keys": { "type": "array", "items": { "$ref": "#/$defs/storageKey" } } }
+    },
+    "emptyResult": { "type": "object", "maxProperties": 0 },
+    "fetchResult": {
+      "type": "object",
+      "required": ["url", "status", "headers", "body", "bodyEncoding"],
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "description": "Final URL after redirects." },
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "body": { "type": "string" },
+        "bodyEncoding": { "enum": ["utf8", "base64"] }
+      }
+    }
+  }
+}

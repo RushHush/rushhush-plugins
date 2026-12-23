@@ -1,0 +1,4 @@
+source_repo=https://github.com/RushHush/rushhush-docs
+source_path=specs/schemas
+source_commit=e2bc3b57a28a0e1708d05cd78dd5b63e0b1f76ce
+synced_date=2026-12-23
