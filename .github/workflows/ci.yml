@@ -5,9 +5,39 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
+  validate-plugins:
+    name: Validate manifests & static assets
+    runs-on: ubuntu-latest
+    outputs:
+      sidecar_json: ${{ steps.discover.outputs.sidecar_json }}
+      wasm_json: ${{ steps.discover.outputs.wasm_json }}
+      web_extension_json: ${{ steps.discover.outputs.web_extension_json }}
+      has_sidecar: ${{ steps.discover.outputs.has_sidecar }}
+      has_wasm: ${{ steps.discover.outputs.has_wasm }}
+      has_web_extension: ${{ steps.discover.outputs.has_web_extension }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate manifests and web-extension static assets
+        run: python scripts/validate_plugins.py validate
+
+      - name: Discover plugins by kind
+        id: discover
+        run: python scripts/validate_plugins.py discover --format github-output
+
   check-and-test:
-    name: ${{ matrix.os }}
+    name: Sidecar (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -42,3 +72,50 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+  check-wasm:
+    name: Wasm crates (wasm32-unknown-unknown)
+    needs: validate-plugins
+    if: needs.validate-plugins.outputs.has_wasm == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Rust toolchain (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check discovered wasm crates
+        env:
+          WASM_JSON: ${{ needs.validate-plugins.outputs.wasm_json }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          items = json.loads(os.environ["WASM_JSON"])
+          checked = 0
+          for item in items:
+              if not item.get("hasCargoToml"):
+                  print(f"skip prebuilt wasm plugin: {item['id']}")
+                  continue
+              manifest = f"{item['dir']}/Cargo.toml"
+              cmd = ["cargo", "check", "--manifest-path", manifest, "--target", "wasm32-unknown-unknown"]
+              if item.get("hasOwnLockfile") or item.get("isWorkspaceMember"):
+                  cmd.append("--locked")
+              print("running:", " ".join(cmd), flush=True)
+              rc = subprocess.run(cmd).returncode
+              if rc != 0:
+                  sys.exit(rc)
+              checked += 1
+          print(f"checked {checked} wasm crate(s)")
+          PY

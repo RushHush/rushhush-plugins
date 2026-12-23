@@ -7,11 +7,40 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    name: Build (${{ matrix.target }})
+  discover:
+    name: Validate & discover plugins
+    runs-on: ubuntu-latest
+    outputs:
+      sidecar_json: ${{ steps.discover.outputs.sidecar_json }}
+      wasm_json: ${{ steps.discover.outputs.wasm_json }}
+      web_extension_json: ${{ steps.discover.outputs.web_extension_json }}
+      has_sidecar: ${{ steps.discover.outputs.has_sidecar }}
+      has_wasm: ${{ steps.discover.outputs.has_wasm }}
+      has_web_extension: ${{ steps.discover.outputs.has_web_extension }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate manifests and static assets
+        run: python scripts/validate_plugins.py validate
+
+      - name: Discover plugins by kind
+        id: discover
+        run: python scripts/validate_plugins.py discover --format github-output
+
+  build-sidecar:
+    name: Build sidecar (${{ matrix.target }})
+    needs: discover
+    if: needs.discover.outputs.has_sidecar == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,15 +48,12 @@ jobs:
         include:
           - os: windows-latest
             target: windows-x86_64
-            ext: .exe
             archive: zip
           - os: ubuntu-latest
             target: linux-x86_64
-            ext: ""
             archive: tar.gz
           - os: macos-latest
             target: macos-aarch64
-            ext: ""
             archive: tar.gz
 
     steps:
@@ -48,6 +74,11 @@ jobs:
         run: |
           echo "CARGO_TARGET_DIR=D:\t" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -57,70 +88,267 @@ jobs:
       - name: Build release binaries
         run: cargo build --workspace --release --locked
 
-      - name: Package plugins (Windows)
+      - name: Stage sidecar plugins
+        env:
+          SIDECAR_JSON: ${{ needs.discover.outputs.sidecar_json }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          target_dir = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
+          target = os.environ["TARGET"]
+          items = json.loads(os.environ["SIDECAR_JSON"])
+          for item in items:
+              stage = Path("dist/stage") / f"{item['id']}-{item['version']}-{target}"
+              cmd = [
+                  sys.executable, "scripts/validate_plugins.py", "stage-sidecar",
+                  item["dir"], target, str(target_dir), str(stage),
+              ]
+              rc = subprocess.run(cmd).returncode
+              if rc != 0:
+                  sys.exit(rc)
+          PY
+
+      - name: Package legacy archives (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
+        env:
+          SIDECAR_JSON: ${{ needs.discover.outputs.sidecar_json }}
         run: |
-          $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
-          $out = "dist"
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $plugins = @(
-            @{ id = "rushhush.easytier"; bin = "rushhush-plugin-easytier.exe" },
-            @{ id = "rushhush.screenshare"; bin = "rushhush-plugin-screenshare.exe" }
-          )
-          foreach ($p in $plugins) {
-            $stage = Join-Path $out "stage-$($p.id)-${{ matrix.target }}"
-            New-Item -ItemType Directory -Force -Path $stage | Out-Null
-            Copy-Item "sources/$($p.id)/manifest.json" "$stage/"
-            Copy-Item "$targetDir/release/$($p.bin)" "$stage/"
-            Compress-Archive -Path "$stage/*" -DestinationPath "$out/$($p.id)-${{ matrix.target }}.zip" -Force
+          $items = $env:SIDECAR_JSON | ConvertFrom-Json
+          New-Item -ItemType Directory -Force -Path "dist/archives" | Out-Null
+          foreach ($p in $items) {
+            $stage = "dist/stage/$($p.id)-$($p.version)-${{ matrix.target }}"
+            Compress-Archive -Path "$stage/*" -DestinationPath "dist/archives/$($p.id)-${{ matrix.target }}.zip" -Force
           }
 
-      - name: Package plugins (Unix)
+      - name: Package legacy archives (Unix)
         if: matrix.archive == 'tar.gz'
         shell: bash
+        env:
+          SIDECAR_JSON: ${{ needs.discover.outputs.sidecar_json }}
         run: |
-          TARGET_DIR="${CARGO_TARGET_DIR:-target}"
-          mkdir -p dist
-          for pair in "rushhush.easytier:rushhush-plugin-easytier" "rushhush.screenshare:rushhush-plugin-screenshare"; do
-            ID="${pair%%:*}"
-            BIN="${pair##*:}"
-            STAGE="dist/stage-${ID}-${{ matrix.target }}"
-            mkdir -p "$STAGE"
-            cp "sources/${ID}/manifest.json" "$STAGE/"
-            cp "${TARGET_DIR}/release/${BIN}" "$STAGE/"
-            chmod +x "$STAGE/${BIN}"
-            tar -czf "dist/${ID}-${{ matrix.target }}.tar.gz" -C "$STAGE" .
-          done
+          set -euo pipefail
+          mkdir -p dist/archives
+          python - <<'PY'
+          import json, os, subprocess
+          target = "${{ matrix.target }}"
+          for p in json.loads(os.environ["SIDECAR_JSON"]):
+              stage = f"dist/stage/{p['id']}-{p['version']}-{target}"
+              out = f"dist/archives/{p['id']}-{target}.tar.gz"
+              subprocess.run(["tar", "-czf", out, "-C", stage, "."], check=True)
+          PY
 
-      - name: Upload build artifacts
+      - name: Upload legacy sidecar archives
         uses: actions/upload-artifact@v4
         with:
-          name: plugins-${{ matrix.target }}
-          path: |
-            dist/*.zip
-            dist/*.tar.gz
+          name: sidecar-archives-${{ matrix.target }}
+          path: dist/archives/
           if-no-files-found: error
 
-  release:
-    name: Publish GitHub Release
-    needs: build
+      - name: Upload sidecar staging directories
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidecar-staging-${{ matrix.target }}
+          path: dist/stage/
+          if-no-files-found: error
+
+  build-wasm:
+    name: Build wasm plugins
+    needs: discover
+    if: needs.discover.outputs.has_wasm == 'true'
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
 
     steps:
-      - name: Download all artifacts
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Rust toolchain (wasm32-unknown-unknown)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build and stage wasm plugins
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          WASM_JSON: ${{ needs.discover.outputs.wasm_json }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          target_dir = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
+          items = json.loads(os.environ["WASM_JSON"])
+          for item in items:
+              if item.get("hasCargoToml"):
+                  manifest = f"{item['dir']}/Cargo.toml"
+                  cmd = [
+                      "cargo", "build", "--manifest-path", manifest,
+                      "--target", "wasm32-unknown-unknown", "--release",
+                  ]
+                  if item.get("hasOwnLockfile") or item.get("isWorkspaceMember"):
+                      cmd.append("--locked")
+                  print("running:", " ".join(cmd), flush=True)
+                  rc = subprocess.run(cmd).returncode
+                  if rc != 0:
+                      sys.exit(rc)
+              stage = Path("dist/stage") / f"{item['id']}-{item['version']}"
+              cmd = [
+                  sys.executable, "scripts/validate_plugins.py", "stage-wasm",
+                  item["dir"], str(target_dir), str(stage),
+              ]
+              rc = subprocess.run(cmd).returncode
+              if rc != 0:
+                  sys.exit(rc)
+          PY
+
+      - name: Upload wasm staging directories
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-staging
+          path: dist/stage/
+          if-no-files-found: error
+
+  stage-web-extension:
+    name: Stage web-extension plugins
+    needs: discover
+    if: needs.discover.outputs.has_web_extension == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Stage web-extension plugins
+        env:
+          WEB_EXT_JSON: ${{ needs.discover.outputs.web_extension_json }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          items = json.loads(os.environ["WEB_EXT_JSON"])
+          for item in items:
+              stage = Path("dist/stage") / f"{item['id']}-{item['version']}"
+              cmd = [
+                  sys.executable, "scripts/validate_plugins.py", "stage-web-extension",
+                  item["dir"], str(stage),
+              ]
+              rc = subprocess.run(cmd).returncode
+              if rc != 0:
+                  sys.exit(rc)
+          PY
+
+      - name: Upload web-extension staging directories
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-extension-staging
+          path: dist/stage/
+          if-no-files-found: error
+
+  sign-and-release:
+    name: Sign (.rhplugin) & Publish GitHub Release
+    needs: [discover, build-sidecar, build-wasm, stage-web-extension]
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') &&
+      !cancelled() &&
+      needs.discover.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: publish
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download all build and staging artifacts
         uses: actions/download-artifact@v4
         with:
-          path: release-assets
-          merge-multiple: true
+          path: artifacts
+
+      - name: Collect legacy archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find artifacts -maxdepth 2 -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release-assets/ \;
+
+      - name: Pack and Ed25519-sign .rhplugin archives
+        shell: bash
+        env:
+          RUSHHUSH_PLUGIN_SIGNING_SEED: ${{ secrets.RUSHHUSH_PLUGIN_SIGNING_SEED }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p release-assets
+          count=0
+          for artifact_dir in artifacts/sidecar-staging-* artifacts/wasm-staging artifacts/web-extension-staging; do
+            [[ -d "$artifact_dir" ]] || continue
+            for stage in "$artifact_dir"/*; do
+              [[ -d "$stage" ]] || continue
+              name="$(basename "$stage")"
+              python scripts/pack_plugin.py "$stage" "release-assets/${name}.rhplugin" --seed-env RUSHHUSH_PLUGIN_SIGNING_SEED
+              count=$((count + 1))
+            done
+          done
+          if [[ "$count" -eq 0 ]]; then
+            echo "error: no plugin staging directories found to sign" >&2
+            exit 1
+          fi
+          echo "signed ${count} .rhplugin archive(s)"
+
+      - name: Verify signed .rhplugin archives against official public key
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          pkgs=(release-assets/*.rhplugin)
+          if [[ "${#pkgs[@]}" -eq 0 ]]; then
+            echo "error: no .rhplugin archives found to verify" >&2
+            exit 1
+          fi
+          for pkg in "${pkgs[@]}"; do
+            python scripts/validate_plugins.py verify "$pkg" --official
+          done
 
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
+        shell: bash
         run: |
-          ls -la
-          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+          set -euo pipefail
+          find . -maxdepth 1 -type f \( -name '*.rhplugin' -o -name '*.zip' -o -name '*.tar.gz' \) -printf '%f\n' \
+            | LC_ALL=C sort \
+            | xargs -r sha256sum > SHA256SUMS.txt
+          test -s SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Upload signed release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release-assets
+          path: release-assets/*
+          if-no-files-found: error
 
       - name: Create or update GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -128,6 +356,4 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            release-assets/*.zip
-            release-assets/*.tar.gz
-            release-assets/SHA256SUMS.txt
+            release-assets/*

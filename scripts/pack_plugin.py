@@ -23,9 +23,21 @@ from pathlib import Path
 from typing import Any
 
 SIGNING_DOMAIN = b"RushHush-Plugin-Signature-v1\n"
+OFFICIAL_KEY_ID = "sha256:2d94352beed5b15df7062a7bacb5d28aac54dce6603e767e8f13ea96b0ee051a"
+OFFICIAL_PUBLIC_KEY = "2ZYoEaguB29NLNJLYmNaR6gqte4SKSNtzBCDoMzwEXE="
 _PATH_RE = re.compile(
     r"^(?![A-Za-z]:)(?!/)(?!.*\\)(?!.*(?:^|/)\.\.?(?:/|$))(?!.*//)[^\u0000-\u001F]{1,240}\Z"
 )
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+_KEY_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
+_PUBKEY_B64_RE = re.compile(r"^[A-Za-z0-9+/]{43}=\Z")
+_SIG_B64_RE = re.compile(r"^[A-Za-z0-9+/]{86}==\Z")
+_RFC3339_UTC_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+_EXPECTED_SIG_KEYS = frozenset(
+    {"schemaVersion", "algorithm", "keyId", "publicKey", "signedAt", "signature"}
+)
+_EXPECTED_HASHES_KEYS = frozenset({"schemaVersion", "algorithm", "files"})
+_EXPECTED_HASH_ENTRY_KEYS = frozenset({"sha256", "size"})
 
 
 class PackError(Exception):
@@ -256,6 +268,8 @@ def collect_files(src_dir: Path) -> dict[str, bytes]:
         raise PackError(f"staging directory does not exist: {src_dir}")
     files: dict[str, bytes] = {}
     for path in sorted(src_dir.rglob("*")):
+        if path.is_symlink():
+            raise PackError(f"symlinks are not allowed in staging dir: {path}")
         if not path.is_file():
             continue
         rel = path.relative_to(src_dir).as_posix()
@@ -360,6 +374,128 @@ def pack(
         "size": len(raw),
         "sha256": hashlib.sha256(raw).hexdigest(),
         "signatureStatus": sig_status,
+    }
+
+
+def _decode_strict_b64(value: str, pattern: re.Pattern[str], expected_len: int, label: str) -> bytes:
+    if not isinstance(value, str) or not pattern.search(value):
+        raise PackError(f"invalid {label} base64 format")
+    try:
+        raw = base64.b64decode(value.encode("ascii"), validate=True)
+    except Exception as exc:
+        raise PackError(f"invalid {label} base64 encoding: {exc}") from exc
+    if len(raw) != expected_len or base64.b64encode(raw).decode("ascii") != value:
+        raise PackError(f"invalid {label} decoded length or non-canonical base64")
+    return raw
+
+
+def verify_archive(
+    archive_path: Path,
+    *,
+    expected_key_id: str | None = None,
+    expected_public_key: str | None = None,
+) -> dict[str, Any]:
+    """Verify a signed .rhplugin archive's integrity, hashes, and Ed25519 signature."""
+    if not archive_path.is_file():
+        raise PackError(f"archive does not exist: {archive_path}")
+
+    raw_archive = archive_path.read_bytes()
+    files: dict[str, bytes] = {}
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for zi in zf.infolist():
+            name = zi.filename
+            if name in files:
+                raise PackError(f"duplicate archive entry: {name!r}")
+            if zi.is_dir():
+                raise PackError(f"directory entry not allowed in archive: {name!r}")
+            mode = (zi.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise PackError(f"symlink entry not allowed in archive: {name!r}")
+            if not _PATH_RE.search(name):
+                raise PackError(f"unsafe archive entry path: {name!r}")
+            files[name] = zf.read(zi)
+
+    for required in ("manifest.json", "hashes.json", "signature.json"):
+        if required not in files:
+            raise PackError(f"archive missing required file: {required}")
+
+    manifest = strict_loads(files["manifest.json"])
+    if not isinstance(manifest, dict):
+        raise PackError("manifest.json must be a JSON object")
+    api = manifest.get("apiVersion")
+    if api not in (1, 2):
+        raise PackError(f"unsupported manifest apiVersion: {api!r}")
+    for req in ("id", "name", "version"):
+        if not isinstance(manifest.get(req), str) or not manifest[req]:
+            raise PackError(f"manifest.json missing non-empty string {req!r}")
+
+    hashes_obj = strict_loads(files["hashes.json"])
+    if not isinstance(hashes_obj, dict) or set(hashes_obj.keys()) != _EXPECTED_HASHES_KEYS:
+        raise PackError("hashes.json has invalid schema")
+    if hashes_obj.get("schemaVersion") != 1 or hashes_obj.get("algorithm") != "sha256":
+        raise PackError("hashes.json must have schemaVersion=1 and algorithm='sha256'")
+    hash_files = hashes_obj.get("files")
+    if not isinstance(hash_files, dict):
+        raise PackError("hashes.json 'files' must be an object")
+
+    payload_files = {k: v for k, v in files.items() if k not in ("hashes.json", "signature.json")}
+    if set(hash_files.keys()) != set(payload_files.keys()):
+        missing = sorted(set(payload_files.keys()) - set(hash_files.keys()))
+        extra = sorted(set(hash_files.keys()) - set(payload_files.keys()))
+        raise PackError(f"hashes.json file mismatch (missing={missing}, extra={extra})")
+
+    for rel, content in sorted(payload_files.items()):
+        entry = hash_files[rel]
+        if not isinstance(entry, dict) or set(entry.keys()) != _EXPECTED_HASH_ENTRY_KEYS:
+            raise PackError(f"hashes.json invalid entry for {rel!r}")
+        digest = entry.get("sha256")
+        size = entry.get("size")
+        if not isinstance(digest, str) or not _HEX64_RE.search(digest):
+            raise PackError(f"hashes.json invalid sha256 for {rel!r}")
+        if not isinstance(size, int) or isinstance(size, bool) or size != len(content):
+            raise PackError(f"size mismatch for {rel!r}: expected {size}, got {len(content)}")
+        actual_digest = hashlib.sha256(content).hexdigest()
+        if actual_digest != digest:
+            raise PackError(f"sha256 mismatch for {rel!r}: expected {digest}, got {actual_digest}")
+
+    sig_obj = strict_loads(files["signature.json"])
+    if not isinstance(sig_obj, dict) or set(sig_obj.keys()) != _EXPECTED_SIG_KEYS:
+        raise PackError("signature.json has invalid schema")
+    if sig_obj.get("schemaVersion") != 1 or sig_obj.get("algorithm") != "ed25519":
+        raise PackError("signature.json must have schemaVersion=1 and algorithm='ed25519'")
+    signed_at = sig_obj.get("signedAt")
+    if not isinstance(signed_at, str) or not _RFC3339_UTC_RE.search(signed_at):
+        raise PackError(f"invalid signature.json signedAt: {signed_at!r}")
+    key_id = sig_obj.get("keyId")
+    if not isinstance(key_id, str) or not _KEY_ID_RE.search(key_id):
+        raise PackError(f"invalid signature.json keyId: {key_id!r}")
+    pub_b64 = sig_obj.get("publicKey")
+    sig_b64 = sig_obj.get("signature")
+    pub_bytes = _decode_strict_b64(pub_b64, _PUBKEY_B64_RE, 32, "publicKey")
+    sig_bytes = _decode_strict_b64(sig_b64, _SIG_B64_RE, 64, "signature")
+
+    derived_key_id = compute_key_id(pub_bytes)
+    if derived_key_id != key_id:
+        raise PackError(f"keyId does not match publicKey (derived={derived_key_id}, got={key_id})")
+    if expected_key_id is not None and key_id != expected_key_id:
+        raise PackError(f"unexpected keyId (expected={expected_key_id}, got={key_id})")
+    if expected_public_key is not None and pub_b64 != expected_public_key:
+        raise PackError("signature publicKey does not match expected publicKey")
+
+    doc = {"hashes": hashes_obj, "keyId": key_id, "manifest": manifest, "signedAt": signed_at}
+    msg = SIGNING_DOMAIN + canonicalize(doc)
+    if not ed25519_verify(pub_bytes, msg, sig_bytes):
+        raise PackError("Ed25519 signature verification failed")
+
+    return {
+        "id": manifest["id"],
+        "version": manifest["version"],
+        "keyId": key_id,
+        "publicKey": pub_b64,
+        "signedAt": signed_at,
+        "size": len(raw_archive),
+        "sha256": hashlib.sha256(raw_archive).hexdigest(),
+        "fileCount": len(payload_files),
     }
 
 
