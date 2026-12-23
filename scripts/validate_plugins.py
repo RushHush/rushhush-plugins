@@ -11,6 +11,7 @@ Usage:
     python scripts/validate_plugins.py discover [--sources-dir sources] [--format json|github-output]
     python scripts/validate_plugins.py verify <archive.rhplugin> [--official | --expected-key-id ID --expected-public-key B64]
     python scripts/validate_plugins.py stage-sidecar <plugin_dir> <target> <cargo_target_dir> <staging_dir>
+    python scripts/validate_plugins.py stage-go-sidecar <plugin_dir> <staging_dir> [--target <target> ...]
     python scripts/validate_plugins.py stage-wasm <plugin_dir> <cargo_target_dir> <staging_dir>
     python scripts/validate_plugins.py stage-web-extension <plugin_dir> <staging_dir>
 """
@@ -23,6 +24,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -110,6 +112,14 @@ _V2_KNOWN_KEYS = frozenset(
 _WEB_EXT_STATIC_SUFFIXES = frozenset({".html", ".htm", ".js", ".mjs", ".cjs", ".css", ".svg"})
 _SKIP_DIR_NAMES = frozenset({"node_modules", "__pycache__", "tests"})
 _SKIP_FILE_NAMES = frozenset({"manifest.json", "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"})
+_GO_TARGET_MAP: dict[str, tuple[str, str]] = {
+    "linux-x86_64": ("linux", "amd64"),
+    "linux-aarch64": ("linux", "arm64"),
+    "windows-x86_64": ("windows", "amd64"),
+    "windows-aarch64": ("windows", "arm64"),
+    "macos-x86_64": ("darwin", "amd64"),
+    "macos-aarch64": ("darwin", "arm64"),
+}
 
 
 class ValidationError(Exception):
@@ -588,6 +598,35 @@ def _resolve_cargo_artifact_name(cargo_data: dict[str, Any], kind: str) -> str:
     raise ValidationError(f"unsupported cargo kind: {kind}")
 
 
+def _resolve_go_main_package(plugin_dir: Path) -> str:
+    go_mod = plugin_dir / "go.mod"
+    if go_mod.is_symlink() or not go_mod.is_file():
+        raise ValidationError(f"{plugin_dir.as_posix()}: missing go.mod")
+    root_main = plugin_dir / "main.go"
+    if root_main.is_file() and not root_main.is_symlink():
+        return "."
+    cmd_dir = plugin_dir / "cmd"
+    if cmd_dir.is_dir() and not cmd_dir.is_symlink():
+        candidates = sorted(
+            d
+            for d in cmd_dir.iterdir()
+            if d.is_dir()
+            and not d.is_symlink()
+            and (d / "main.go").is_file()
+            and not (d / "main.go").is_symlink()
+        )
+        if len(candidates) == 1:
+            return f"./cmd/{candidates[0].name}"
+        if len(candidates) > 1:
+            names = ", ".join(d.name for d in candidates)
+            raise ValidationError(
+                f"{plugin_dir.as_posix()}: ambiguous Go main packages under cmd/: {names}"
+            )
+    raise ValidationError(
+        f"{plugin_dir.as_posix()}: Go sidecar must contain main.go or a single cmd/*/main.go package"
+    )
+
+
 def validate_and_inspect_plugin(plugin_dir: Path) -> dict[str, Any]:
     manifest = _load_manifest(plugin_dir)
     kind = validate_manifest(manifest, plugin_dir)
@@ -613,7 +652,13 @@ def validate_and_inspect_plugin(plugin_dir: Path) -> dict[str, Any]:
             info["hasGoMod"] = False
             info["isWorkspaceMember"] = _is_workspace_member(plugin_dir)
         elif (plugin_dir / "go.mod").is_file() and not (plugin_dir / "go.mod").is_symlink():
+            for target in manifest["entrypoints"]:
+                if target not in _GO_TARGET_MAP:
+                    raise ValidationError(
+                        f"{plugin_dir.as_posix()}: unsupported Go sidecar target {target!r}"
+                    )
             info["entrypoints"] = manifest["entrypoints"]
+            info["goPackage"] = _resolve_go_main_package(plugin_dir)
             info["hasCargoToml"] = False
             info["hasGoMod"] = True
             info["isWorkspaceMember"] = False
@@ -674,6 +719,8 @@ def stage_sidecar(plugin_dir: Path, target: str, cargo_target_dir: Path, staging
     kind = validate_manifest(manifest, plugin_dir)
     if kind != "sidecar":
         raise ValidationError(f"{plugin_dir}: expected sidecar plugin, got {kind!r}")
+    if not (plugin_dir / "Cargo.toml").is_file() and (plugin_dir / "go.mod").is_file():
+        raise ValidationError(f"{plugin_dir}: Go sidecar must be staged with stage-go-sidecar")
     entrypoints = manifest["entrypoints"]
     if target not in entrypoints:
         raise ValidationError(f"{plugin_dir}: target {target!r} not declared in entrypoints")
@@ -691,6 +738,68 @@ def stage_sidecar(plugin_dir: Path, target: str, cargo_target_dir: Path, staging
     shutil.copy2(src_bin, dst_bin)
     if os.name != "nt":
         dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def stage_go_sidecar(
+    plugin_dir: Path, staging_dir: Path, *, targets: list[str] | None = None
+) -> list[str]:
+    manifest = _load_manifest(plugin_dir)
+    kind = validate_manifest(manifest, plugin_dir)
+    if kind != "sidecar":
+        raise ValidationError(f"{plugin_dir}: expected sidecar plugin, got {kind!r}")
+    go_pkg = _resolve_go_main_package(plugin_dir)
+    entrypoints = manifest["entrypoints"]
+    if targets:
+        selected_targets: list[str] = []
+        seen: set[str] = set()
+        for t in targets:
+            if t not in entrypoints:
+                raise ValidationError(f"{plugin_dir}: target {t!r} not declared in entrypoints")
+            if t not in seen:
+                selected_targets.append(t)
+                seen.add(t)
+    else:
+        selected_targets = sorted(entrypoints.keys())
+
+    for target in selected_targets:
+        if target not in _GO_TARGET_MAP:
+            raise ValidationError(f"{plugin_dir}: unsupported Go sidecar target {target!r}")
+        _check_safe_path(entrypoints[target], f"{plugin_dir}: entrypoints[{target!r}]")
+
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staging_resolved = staging_dir.resolve()
+    shutil.copy2(plugin_dir / "manifest.json", staging_dir / "manifest.json")
+
+    for target in selected_targets:
+        goos, goarch = _GO_TARGET_MAP[target]
+        bin_rel = entrypoints[target]
+        dst_bin = (staging_dir / bin_rel).resolve()
+        try:
+            dst_bin.relative_to(staging_resolved)
+        except ValueError as exc:
+            raise ValidationError(
+                f"{plugin_dir}: entrypoints[{target!r}] escapes staging dir: {bin_rel!r}"
+            ) from exc
+        dst_bin.parent.mkdir(parents=True, exist_ok=True)
+        env = os.environ.copy()
+        env["GOOS"] = goos
+        env["GOARCH"] = goarch
+        env["CGO_ENABLED"] = "0"
+        cmd = ["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(dst_bin), go_pkg]
+        print(f"[{manifest['id']}] {target} ({goos}/{goarch}): {' '.join(cmd)}", flush=True)
+        proc = subprocess.run(cmd, cwd=plugin_dir, env=env)
+        if proc.returncode != 0:
+            raise ValidationError(
+                f"{plugin_dir}: go build failed for target {target!r} (exit {proc.returncode})"
+            )
+        if not dst_bin.is_file() or dst_bin.stat().st_size == 0:
+            raise ValidationError(f"{plugin_dir}: built Go binary missing or empty: {dst_bin}")
+        if os.name != "nt":
+            dst_bin.chmod(dst_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    return selected_targets
 
 
 def stage_wasm(plugin_dir: Path, cargo_target_dir: Path, staging_dir: Path) -> None:
@@ -739,11 +848,17 @@ def stage_web_extension(plugin_dir: Path, staging_dir: Path) -> None:
 
 
 def _write_github_output(grouped: dict[str, list[dict[str, Any]]]) -> None:
+    rust_sidecars = [p for p in grouped["sidecar"] if p.get("hasCargoToml")]
+    go_sidecars = [p for p in grouped["sidecar"] if p.get("hasGoMod")]
     lines = [
         f"sidecar_json={json.dumps(grouped['sidecar'], separators=(',', ':'))}",
+        f"rust_sidecar_json={json.dumps(rust_sidecars, separators=(',', ':'))}",
+        f"go_sidecar_json={json.dumps(go_sidecars, separators=(',', ':'))}",
         f"wasm_json={json.dumps(grouped['wasm'], separators=(',', ':'))}",
         f"web_extension_json={json.dumps(grouped['web_extension'], separators=(',', ':'))}",
         f"has_sidecar={'true' if grouped['sidecar'] else 'false'}",
+        f"has_rust_sidecar={'true' if rust_sidecars else 'false'}",
+        f"has_go_sidecar={'true' if go_sidecars else 'false'}",
         f"has_wasm={'true' if grouped['wasm'] else 'false'}",
         f"has_web_extension={'true' if grouped['web_extension'] else 'false'}",
     ]
@@ -776,6 +891,16 @@ def main(argv: list[str] | None = None) -> int:
     p_ss.add_argument("target")
     p_ss.add_argument("cargo_target_dir", type=Path)
     p_ss.add_argument("staging_dir", type=Path)
+
+    p_sg = sub.add_parser("stage-go-sidecar", help="Cross-compile and stage a Go sidecar plugin for packing.")
+    p_sg.add_argument("plugin_dir", type=Path)
+    p_sg.add_argument("staging_dir", type=Path)
+    p_sg.add_argument(
+        "--target",
+        action="append",
+        dest="targets",
+        help="Optional target key to build (repeatable; defaults to all declared entrypoints).",
+    )
 
     p_sw = sub.add_parser("stage-wasm", help="Stage a built wasm plugin for packing.")
     p_sw.add_argument("plugin_dir", type=Path)
@@ -827,6 +952,9 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "stage-sidecar":
             stage_sidecar(args.plugin_dir, args.target, args.cargo_target_dir, args.staging_dir)
             print(f"staged sidecar {args.plugin_dir} ({args.target}) -> {args.staging_dir}")
+        elif cmd == "stage-go-sidecar":
+            built = stage_go_sidecar(args.plugin_dir, args.staging_dir, targets=args.targets)
+            print(f"staged go sidecar {args.plugin_dir} ({', '.join(built)}) -> {args.staging_dir}")
         elif cmd == "stage-wasm":
             stage_wasm(args.plugin_dir, args.cargo_target_dir, args.staging_dir)
             print(f"staged wasm {args.plugin_dir} -> {args.staging_dir}")

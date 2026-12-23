@@ -14,9 +14,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sidecar_json: ${{ steps.discover.outputs.sidecar_json }}
+      rust_sidecar_json: ${{ steps.discover.outputs.rust_sidecar_json }}
+      go_sidecar_json: ${{ steps.discover.outputs.go_sidecar_json }}
       wasm_json: ${{ steps.discover.outputs.wasm_json }}
       web_extension_json: ${{ steps.discover.outputs.web_extension_json }}
       has_sidecar: ${{ steps.discover.outputs.has_sidecar }}
+      has_rust_sidecar: ${{ steps.discover.outputs.has_rust_sidecar }}
+      has_go_sidecar: ${{ steps.discover.outputs.has_go_sidecar }}
       has_wasm: ${{ steps.discover.outputs.has_wasm }}
       has_web_extension: ${{ steps.discover.outputs.has_web_extension }}
 
@@ -118,4 +122,43 @@ jobs:
                   sys.exit(rc)
               checked += 1
           print(f"checked {checked} wasm crate(s)")
+          PY
+
+  check-go-sidecar:
+    name: Go sidecars (vet & test)
+    needs: validate-plugins
+    if: needs.validate-plugins.outputs.has_go_sidecar == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: false
+
+      - name: Vet and test discovered Go sidecars
+        env:
+          CGO_ENABLED: "0"
+          GO_SIDECAR_JSON: ${{ needs.validate-plugins.outputs.go_sidecar_json }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          items = json.loads(os.environ["GO_SIDECAR_JSON"])
+          for item in items:
+              cwd = item["dir"]
+              for cmd in (["go", "vet", "./..."], ["go", "test", "-count=1", "./..."]):
+                  print(f"[{item['id']}] running:", " ".join(cmd), flush=True)
+                  rc = subprocess.run(cmd, cwd=cwd).returncode
+                  if rc != 0:
+                      sys.exit(rc)
+          print(f"checked {len(items)} Go sidecar(s)")
           PY
