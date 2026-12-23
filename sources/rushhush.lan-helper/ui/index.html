@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-rh-theme="graphite-dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'">
+  <title>RushHush Game LAN Helper</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="lh-shell">
+    <header class="lh-header">
+      <div class="lh-title-group">
+        <div class="lh-logo" aria-hidden="true">LAN</div>
+        <div>
+          <h1 class="lh-title">Game LAN 联机助手</h1>
+          <p class="lh-subtitle">实时查看虚拟局域网 IP · 传输模式 · 一键分享房间地址</p>
+        </div>
+      </div>
+      <div class="lh-status-group" role="status" aria-live="polite">
+        <span id="badge-env" class="lh-badge lh-badge-preview">预览模式</span>
+        <span id="badge-channel" class="lh-badge lh-badge-neutral">未连接频道</span>
+        <span id="badge-transport" class="lh-badge lh-badge-neutral">传输: 未知</span>
+      </div>
+    </header>
+
+    <div id="banner" class="lh-banner" role="alert" hidden></div>
+
+    <main class="lh-main">
+      <section class="lh-panel" aria-label="语音频道成员与虚拟局域网状态">
+        <div class="lh-panel-header">
+          <div>
+            <h2 class="lh-panel-title">语音频道成员</h2>
+            <p id="voice-summary" class="lh-panel-desc">等待语音状态…</p>
+          </div>
+          <div class="lh-header-actions">
+            <span id="lan-online-count" class="lh-badge lh-badge-neutral">LAN 在线 0/0</span>
+            <button id="btn-refresh" type="button" class="lh-btn lh-btn-secondary">刷新</button>
+          </div>
+        </div>
+        <div id="member-list" class="lh-member-list" role="list"></div>
+        <p id="member-empty" class="lh-empty" hidden>当前未加入语音频道，加入后将实时显示成员的 Game LAN 状态与虚拟 IP。</p>
+      </section>
+
+      <section class="lh-panel" aria-label="联机地址生成与分享">
+        <div class="lh-panel-header">
+          <div>
+            <h2 class="lh-panel-title">房间联机地址</h2>
+            <p class="lh-panel-desc">选择上方在线房主与下方游戏端口预设，一键复制或发送到当前文字频道。</p>
+          </div>
+          <span id="selected-host-badge" class="lh-badge lh-badge-neutral">未选择房主</span>
+        </div>
+
+        <div class="lh-share-grid">
+          <div class="lh-share-card">
+            <span class="lh-field-label">联机地址（IP:端口）</span>
+            <div class="lh-copy-row">
+              <code id="output-addr" class="lh-code-box">—</code>
+              <button id="btn-copy-addr" type="button" class="lh-btn lh-btn-primary" disabled>复制地址</button>
+            </div>
+          </div>
+
+          <div class="lh-share-card">
+            <span class="lh-field-label">启动参数 / 连接指令</span>
+            <div class="lh-copy-row">
+              <code id="output-arg" class="lh-code-box">—</code>
+              <button id="btn-copy-arg" type="button" class="lh-btn lh-btn-secondary" disabled>复制参数</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lh-message-box">
+          <div class="lh-message-header">
+            <span class="lh-field-label">频道消息预览</span>
+            <span id="preset-hint" class="lh-hint-inline">请选择游戏预设</span>
+          </div>
+          <pre id="output-message" class="lh-message-preview"></pre>
+          <div class="lh-message-actions">
+            <button id="btn-copy-msg" type="button" class="lh-btn lh-btn-secondary" disabled>复制文案</button>
+            <button id="btn-send-msg" type="button" class="lh-btn lh-btn-primary" disabled>发送到当前频道</button>
+            <span id="action-feedback" class="lh-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="lh-panel" aria-label="游戏端口预设">
+        <div class="lh-panel-header">
+          <div>
+            <h2 class="lh-panel-title">游戏端口预设</h2>
+            <p class="lh-panel-desc">内置常见局域网联机端口，支持添加并持久化自定义游戏预设至 <code>storage.kv</code>。</p>
+          </div>
+          <span id="preset-count" class="lh-badge lh-badge-neutral">6 内置 · 0 自定义</span>
+        </div>
+
+        <div id="preset-grid" class="lh-preset-grid" role="group" aria-label="选择游戏预设"></div>
+
+        <form id="custom-preset-form" class="lh-form" novalidate>
+          <h3 class="lh-form-title">添加自定义预设</h3>
+          <div class="lh-form-grid">
+            <label class="lh-form-field">
+              <span class="lh-field-label">游戏名称</span>
+              <input id="input-name" class="lh-input" type="text" maxlength="40" placeholder="例如：饥荒联机版" required>
+            </label>
+            <label class="lh-form-field">
+              <span class="lh-field-label">端口 (1–65535)</span>
+              <input id="input-port" class="lh-input lh-mono" type="number" min="1" max="65535" step="1" placeholder="10999" required>
+            </label>
+            <label class="lh-form-field">
+              <span class="lh-field-label">协议</span>
+              <select id="input-protocol" class="lh-select">
+                <option value="UDP">UDP</option>
+                <option value="TCP">TCP</option>
+                <option value="UDP/TCP">UDP/TCP</option>
+              </select>
+            </label>
+            <label class="lh-form-field lh-field-wide">
+              <span class="lh-field-label">启动参数模板（可选，支持 {addr} / {ip} / {port}）</span>
+              <input id="input-arg" class="lh-input lh-mono" type="text" maxlength="120" placeholder="例如：+connect {addr}">
+            </label>
+            <label class="lh-form-field lh-field-wide">
+              <span class="lh-field-label">联机说明（可选）</span>
+              <input id="input-note" class="lh-input" type="text" maxlength="80" placeholder="例如：大厅选择直连并粘贴地址">
+            </label>
+          </div>
+          <div class="lh-form-footer">
+            <button id="btn-add-preset" type="submit" class="lh-btn lh-btn-primary">保存预设</button>
+            <span id="form-status" class="lh-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script src="presets.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
