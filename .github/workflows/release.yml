@@ -15,9 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sidecar_json: ${{ steps.discover.outputs.sidecar_json }}
+      rust_sidecar_json: ${{ steps.discover.outputs.rust_sidecar_json }}
+      go_sidecar_json: ${{ steps.discover.outputs.go_sidecar_json }}
       wasm_json: ${{ steps.discover.outputs.wasm_json }}
       web_extension_json: ${{ steps.discover.outputs.web_extension_json }}
       has_sidecar: ${{ steps.discover.outputs.has_sidecar }}
+      has_rust_sidecar: ${{ steps.discover.outputs.has_rust_sidecar }}
+      has_go_sidecar: ${{ steps.discover.outputs.has_go_sidecar }}
       has_wasm: ${{ steps.discover.outputs.has_wasm }}
       has_web_extension: ${{ steps.discover.outputs.has_web_extension }}
 
@@ -38,9 +42,9 @@ jobs:
         run: python scripts/validate_plugins.py discover --format github-output
 
   build-sidecar:
-    name: Build sidecar (${{ matrix.target }})
+    name: Build Rust sidecar (${{ matrix.target }})
     needs: discover
-    if: needs.discover.outputs.has_sidecar == 'true'
+    if: needs.discover.outputs.has_rust_sidecar == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -88,9 +92,9 @@ jobs:
       - name: Build release binaries
         run: cargo build --workspace --release --locked
 
-      - name: Stage sidecar plugins
+      - name: Stage Rust sidecar plugins
         env:
-          SIDECAR_JSON: ${{ needs.discover.outputs.sidecar_json }}
+          RUST_SIDECAR_JSON: ${{ needs.discover.outputs.rust_sidecar_json }}
           TARGET: ${{ matrix.target }}
         run: |
           python - <<'PY'
@@ -98,7 +102,7 @@ jobs:
           from pathlib import Path
           target_dir = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
           target = os.environ["TARGET"]
-          items = json.loads(os.environ["SIDECAR_JSON"])
+          items = json.loads(os.environ["RUST_SIDECAR_JSON"])
           for item in items:
               stage = Path("dist/stage") / f"{item['id']}-{item['version']}-{target}"
               cmd = [
@@ -114,9 +118,9 @@ jobs:
         if: matrix.archive == 'zip'
         shell: pwsh
         env:
-          SIDECAR_JSON: ${{ needs.discover.outputs.sidecar_json }}
+          RUST_SIDECAR_JSON: ${{ needs.discover.outputs.rust_sidecar_json }}
         run: |
-          $items = $env:SIDECAR_JSON | ConvertFrom-Json
+          $items = $env:RUST_SIDECAR_JSON | ConvertFrom-Json
           New-Item -ItemType Directory -Force -Path "dist/archives" | Out-Null
           foreach ($p in $items) {
             $stage = "dist/stage/$($p.id)-$($p.version)-${{ matrix.target }}"
@@ -127,14 +131,14 @@ jobs:
         if: matrix.archive == 'tar.gz'
         shell: bash
         env:
-          SIDECAR_JSON: ${{ needs.discover.outputs.sidecar_json }}
+          RUST_SIDECAR_JSON: ${{ needs.discover.outputs.rust_sidecar_json }}
         run: |
           set -euo pipefail
           mkdir -p dist/archives
           python - <<'PY'
           import json, os, subprocess
           target = "${{ matrix.target }}"
-          for p in json.loads(os.environ["SIDECAR_JSON"]):
+          for p in json.loads(os.environ["RUST_SIDECAR_JSON"]):
               stage = f"dist/stage/{p['id']}-{p['version']}-{target}"
               out = f"dist/archives/{p['id']}-{target}.tar.gz"
               subprocess.run(["tar", "-czf", out, "-C", stage, "."], check=True)
@@ -151,6 +155,54 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sidecar-staging-${{ matrix.target }}
+          path: dist/stage/
+          if-no-files-found: error
+
+  build-go-sidecar:
+    name: Build Go sidecars
+    needs: discover
+    if: needs.discover.outputs.has_go_sidecar == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: false
+
+      - name: Cross-compile and stage Go sidecars
+        env:
+          CGO_ENABLED: "0"
+          GO_SIDECAR_JSON: ${{ needs.discover.outputs.go_sidecar_json }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          items = json.loads(os.environ["GO_SIDECAR_JSON"])
+          for item in items:
+              stage = Path("dist/stage") / f"{item['id']}-{item['version']}"
+              cmd = [
+                  sys.executable, "scripts/validate_plugins.py", "stage-go-sidecar",
+                  item["dir"], str(stage),
+              ]
+              rc = subprocess.run(cmd).returncode
+              if rc != 0:
+                  sys.exit(rc)
+          PY
+
+      - name: Upload Go sidecar staging directories
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-sidecar-staging
           path: dist/stage/
           if-no-files-found: error
 
@@ -260,7 +312,7 @@ jobs:
 
   sign-and-release:
     name: Sign (.rhplugin) & Publish GitHub Release
-    needs: [discover, build-sidecar, build-wasm, stage-web-extension]
+    needs: [discover, build-sidecar, build-go-sidecar, build-wasm, stage-web-extension]
     if: >-
       always() &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') &&
@@ -303,7 +355,7 @@ jobs:
           shopt -s nullglob
           mkdir -p release-assets
           count=0
-          for artifact_dir in artifacts/sidecar-staging-* artifacts/wasm-staging artifacts/web-extension-staging; do
+          for artifact_dir in artifacts/sidecar-staging-* artifacts/go-sidecar-staging artifacts/wasm-staging artifacts/web-extension-staging; do
             [[ -d "$artifact_dir" ]] || continue
             for stage in "$artifact_dir"/*; do
               [[ -d "$stage" ]] || continue
