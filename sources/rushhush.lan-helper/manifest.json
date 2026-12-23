@@ -1,0 +1,34 @@
+{
+  "apiVersion": 2,
+  "id": "rushhush.lan-helper",
+  "name": "Game LAN Helper",
+  "version": "0.1.0",
+  "kind": "web-extension",
+  "platforms": [
+    "desktop"
+  ],
+  "description": "Game LAN 联机助手插件：实时展示当前语音频道成员的虚拟局域网状态、CIDR-less 虚拟 IPv4 与语音传输模式，内置常见游戏端口预设并支持自定义预设持久化、一键复制联机地址与发送到当前频道。",
+  "author": {
+    "name": "RushHush",
+    "url": "https://github.com/RushHush"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/RushHush/rushhush-plugins",
+  "ui": {
+    "mode": "webview",
+    "entry": "ui/index.html",
+    "slots": [
+      "WorkspaceCustomTab",
+      "VoiceDockAction",
+      "SettingsPluginPanel"
+    ]
+  },
+  "permissions": [
+    "voice.state",
+    "channel.read",
+    "message.send",
+    "storage.kv",
+    "ui.slots"
+  ],
+  "autoStart": false
+}
