@@ -1,0 +1,23 @@
+{
+  "id": "rushhush.squad-toolkit",
+  "name": "Squad Toolkit",
+  "version": "0.1.0",
+  "apiVersion": 2,
+  "kind": "wasm",
+  "platforms": ["server", "desktop"],
+  "description": "Cross-platform Wasm toolkit for squad chat commands (/roll, /team, /pick, /timer) and a declarative desktop quick-action panel with persistent history.",
+  "author": {
+    "name": "RushHush"
+  },
+  "license": "MIT",
+  "entrypoint": "plugin.wasm",
+  "ui": {
+    "mode": "declarative",
+    "slots": ["WorkspaceCustomTab", "SettingsPluginPanel"]
+  },
+  "permissions": ["message.read", "message.send", "storage.kv", "ui.slots"],
+  "limits": {
+    "maxMemoryMiB": 16,
+    "maxFuelPerCall": 5000000
+  }
+}
