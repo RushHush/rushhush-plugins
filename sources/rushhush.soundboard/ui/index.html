@@ -25,6 +25,7 @@
     </header>
 
     <div id="banner" class="sb-banner" role="alert" hidden></div>
+    <div id="toast" class="sb-toast" role="status" aria-live="polite" hidden></div>
 
     <section class="sb-toolbar" aria-label="播放与同步控制">
       <div class="sb-control-group">
@@ -36,6 +37,9 @@
       </div>
 
       <div class="sb-control-group">
+        <button id="btn-voice-mix" type="button" class="sb-toggle is-voice-mix" aria-pressed="false" title="将本地触发的音效混入语音频道上行流（voice.playClip，需桌面端设置开启）">
+          混入语音: 关
+        </button>
         <button id="btn-autoplay" type="button" class="sb-toggle is-active" aria-pressed="true" title="收到同频道其他成员发送的音效标记时自动播放">
           自动播报: 开
         </button>

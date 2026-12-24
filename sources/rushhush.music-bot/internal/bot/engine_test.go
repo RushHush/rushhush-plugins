@@ -525,6 +525,11 @@ func TestEngineLoopOneAndLoopAll(t *testing.T) {
 
 	var mu sync.Mutex
 	var played []string
+	var gateLoopAll bool
+	var gateOnce sync.Once
+	f1Started := make(chan struct{})
+	releaseF1 := make(chan struct{})
+
 	eng, err := NewEngine(Config{
 		Bridge:           client,
 		AllowedLocalDirs: []string{dir},
@@ -532,10 +537,21 @@ func TestEngineLoopOneAndLoopAll(t *testing.T) {
 		SourceOpener: func(ctx context.Context, track Track) (audio.FrameSource, error) {
 			mu.Lock()
 			played = append(played, track.Title)
-			n := len(played)
+			shouldGate := gateLoopAll && track.Title == "one.opus"
 			mu.Unlock()
-			if n >= 3 {
-				time.Sleep(10 * time.Millisecond)
+			if shouldGate {
+				var wait bool
+				gateOnce.Do(func() {
+					close(f1Started)
+					wait = true
+				})
+				if wait {
+					select {
+					case <-releaseF1:
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
 			}
 			return audio.OpenLocalFile(ctx, track.Source, audio.OpenOptions{})
 		},
@@ -557,12 +573,21 @@ func TestEngineLoopOneAndLoopAll(t *testing.T) {
 		defer mu.Unlock()
 		return len(played) >= 3
 	}, "loop one repeating one.opus")
+	mu.Lock()
+	loopOneSeq := append([]string(nil), played[:3]...)
+	mu.Unlock()
+	for i, title := range loopOneSeq {
+		if title != "one.opus" {
+			t.Fatalf("loop-one[%d] = %q, want one.opus (seq=%v)", i, title, loopOneSeq)
+		}
+	}
 	if _, err := eng.HandleCommand(ctx, "loop-ch", "alice", "/stop"); err != nil {
 		t.Fatal(err)
 	}
 
 	mu.Lock()
 	played = nil
+	gateLoopAll = true
 	mu.Unlock()
 
 	if _, err := eng.HandleCommand(ctx, "loop-ch", "alice", "/loop all"); err != nil {
@@ -571,9 +596,18 @@ func TestEngineLoopOneAndLoopAll(t *testing.T) {
 	if _, err := eng.HandleCommand(ctx, "loop-ch", "alice", "/play "+f1); err != nil {
 		t.Fatal(err)
 	}
+	// Ensure one.opus is actively open before enqueueing two.opus so it cannot
+	// hit EOF and re-queue ahead of two.opus under DisablePacing.
+	select {
+	case <-f1Started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for first one.opus to start in loop-all")
+	}
 	if _, err := eng.HandleCommand(ctx, "loop-ch", "alice", "/play "+f2); err != nil {
 		t.Fatal(err)
 	}
+	close(releaseF1)
+
 	waitUntil(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
