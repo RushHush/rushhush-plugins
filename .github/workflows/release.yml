@@ -93,6 +93,7 @@ jobs:
         run: cargo build --workspace --release --locked
 
       - name: Stage Rust sidecar plugins
+        shell: bash
         env:
           RUST_SIDECAR_JSON: ${{ needs.discover.outputs.rust_sidecar_json }}
           TARGET: ${{ matrix.target }}
@@ -180,6 +181,7 @@ jobs:
           cache: false
 
       - name: Cross-compile and stage Go sidecars
+        shell: bash
         env:
           CGO_ENABLED: "0"
           GO_SIDECAR_JSON: ${{ needs.discover.outputs.go_sidecar_json }}
@@ -230,6 +232,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build and stage wasm plugins
+        shell: bash
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           WASM_JSON: ${{ needs.discover.outputs.wasm_json }}
@@ -285,6 +288,7 @@ jobs:
           python-version: "3.12"
 
       - name: Stage web-extension plugins
+        shell: bash
         env:
           WEB_EXT_JSON: ${{ needs.discover.outputs.web_extension_json }}
         run: |

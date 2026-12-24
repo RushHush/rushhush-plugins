@@ -2,6 +2,16 @@
   "use strict";
 
   const AudioCtxCtor = window.AudioContext || window.webkitAudioContext || null;
+  const OfflineAudioCtxCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext || null;
+
+  const MIX_SAMPLE_RATE = 48000;
+  const MIX_CHANNELS = 1;
+  const MIX_MAX_DURATION_MS = 5000;
+  const MIX_MAX_SAMPLES = (MIX_SAMPLE_RATE * MIX_MAX_DURATION_MS) / 1000; // 240000
+  const MIX_MAX_BYTES = 524288; // 512 KiB
+  const MIX_MAX_BASE64_LEN = 700000;
+  const MIX_TAIL_PAD_MS = 40;
+  const MIX_FADE_OUT_SAMPLES = 720; // 15ms fade-out when truncating > 5s clips
 
   let audioCtx = null;
   let masterGain = null;
@@ -10,6 +20,11 @@
   let isMuted = false;
   const activeHandles = new Set();
   const decodedCache = new Map();
+  const pcmCache = new Map();
+
+  function isOfflineContext(ctx) {
+    return Boolean(OfflineAudioCtxCtor && ctx instanceof OfflineAudioCtxCtor);
+  }
 
   function ensureContext() {
     if (!AudioCtxCtor) {
@@ -28,7 +43,8 @@
   }
 
   function getNoiseBuffer(ctx) {
-    if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
+    const offline = isOfflineContext(ctx);
+    if (!offline && noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
       return noiseBuffer;
     }
     const length = Math.floor(ctx.sampleRate * 1.2);
@@ -37,11 +53,16 @@
     for (let i = 0; i < length; i += 1) {
       data[i] = Math.random() * 2 - 1;
     }
-    noiseBuffer = buffer;
+    if (!offline) {
+      noiseBuffer = buffer;
+    }
     return buffer;
   }
 
-  function trackNode(node, cleanupMs) {
+  function trackNode(node, cleanupMs, ctx) {
+    if (ctx && isOfflineContext(ctx)) {
+      return { stop: function () {} };
+    }
     const handle = {
       stop: function () {
         try {
@@ -94,7 +115,7 @@
     osc.connect(gain);
     osc.start(start);
     osc.stop(start + duration + 0.02);
-    trackNode(osc, (start - ctx.currentTime + duration) * 1000);
+    trackNode(osc, (start - ctx.currentTime + duration) * 1000, ctx);
   }
 
   function scheduleNoise(ctx, out, opts) {
@@ -116,7 +137,7 @@
     gain.connect(out);
     src.start(start);
     src.stop(start + duration + 0.02);
-    trackNode(src, (start - ctx.currentTime + duration) * 1000);
+    trackNode(src, (start - ctx.currentTime + duration) * 1000, ctx);
   }
 
   const BUILTIN_SOUNDS = Object.freeze([
@@ -534,18 +555,133 @@
     });
   }
 
+  function encodeRenderedBufferToPcm16(renderedBuffer, truncated) {
+    const raw = renderedBuffer.getChannelData(0);
+    const maxSamples = Math.min(MIX_MAX_SAMPLES, Math.floor(MIX_MAX_BYTES / 2));
+    const sampleCount = Math.max(1, Math.min(raw.length, maxSamples));
+    const buf = new ArrayBuffer(sampleCount * 2);
+    const view = new DataView(buf);
+    const fadeLen = truncated ? Math.min(MIX_FADE_OUT_SAMPLES, sampleCount) : 0;
+
+    for (let i = 0; i < sampleCount; i += 1) {
+      let s = raw[i];
+      if (!Number.isFinite(s)) {
+        s = 0;
+      }
+      if (fadeLen > 0 && i >= sampleCount - fadeLen) {
+        s *= (sampleCount - 1 - i) / fadeLen;
+      }
+      if (s > 1) s = 1;
+      else if (s < -1) s = -1;
+      const int16 = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
+      const clamped = Math.max(-32768, Math.min(32767, int16));
+      view.setInt16(i * 2, clamped, true);
+    }
+
+    const pcm16Base64 = arrayBufferToBase64(buf);
+    if (pcm16Base64.length > MIX_MAX_BASE64_LEN) {
+      throw new Error("编码后 PCM Base64 超出 700000 字符上限");
+    }
+    const durationMs = Math.min(
+      MIX_MAX_DURATION_MS,
+      Math.round((sampleCount / MIX_SAMPLE_RATE) * 1000)
+    );
+    return {
+      pcm16Base64: pcm16Base64,
+      sampleRate: MIX_SAMPLE_RATE,
+      channels: MIX_CHANNELS,
+      durationMs: durationMs,
+      bytes: buf.byteLength,
+      truncated: Boolean(truncated)
+    };
+  }
+
+  function renderBuiltinPcm16(id) {
+    if (!OfflineAudioCtxCtor) {
+      return Promise.reject(new Error("当前环境不支持 OfflineAudioContext"));
+    }
+    const sound = builtinMap.get(id);
+    if (!sound) {
+      return Promise.reject(new Error("未知内置音效: " + id));
+    }
+    const cacheKey = "builtin:" + id;
+    if (pcmCache.has(cacheKey)) {
+      return Promise.resolve(pcmCache.get(cacheKey));
+    }
+    const targetMs = Math.min(MIX_MAX_DURATION_MS, Math.max(1, sound.durationMs + MIX_TAIL_PAD_MS));
+    const truncated = sound.durationMs > MIX_MAX_DURATION_MS;
+    const frameCount = Math.max(
+      1,
+      Math.min(MIX_MAX_SAMPLES, Math.ceil((targetMs / 1000) * MIX_SAMPLE_RATE))
+    );
+    const offline = new OfflineAudioCtxCtor(MIX_CHANNELS, frameCount, MIX_SAMPLE_RATE);
+    sound.play(offline, offline.destination);
+    return offline.startRendering().then(function (rendered) {
+      const payload = encodeRenderedBufferToPcm16(rendered, truncated);
+      pcmCache.set(cacheKey, payload);
+      return payload;
+    });
+  }
+
+  function renderCustomPcm16(id, base64Data) {
+    if (!OfflineAudioCtxCtor) {
+      return Promise.reject(new Error("当前环境不支持 OfflineAudioContext"));
+    }
+    const cacheKey = "custom:" + id;
+    if (pcmCache.has(cacheKey)) {
+      return Promise.resolve(pcmCache.get(cacheKey));
+    }
+    const load = decodedCache.has(id)
+      ? Promise.resolve(decodedCache.get(id))
+      : decodeAudio(base64ToArrayBuffer(base64Data)).then(function (buf) {
+          decodedCache.set(id, buf);
+          return buf;
+        });
+
+    return load.then(function (audioBuffer) {
+      const rawDurationMs = Math.ceil(audioBuffer.duration * 1000);
+      const truncated = rawDurationMs > MIX_MAX_DURATION_MS;
+      const frameCount = Math.max(
+        1,
+        Math.min(MIX_MAX_SAMPLES, Math.ceil(audioBuffer.duration * MIX_SAMPLE_RATE))
+      );
+      const offline = new OfflineAudioCtxCtor(MIX_CHANNELS, frameCount, MIX_SAMPLE_RATE);
+      const src = offline.createBufferSource();
+      src.buffer = audioBuffer;
+      src.connect(offline.destination);
+      src.start(0);
+      return offline.startRendering().then(function (rendered) {
+        const payload = encodeRenderedBufferToPcm16(rendered, truncated);
+        pcmCache.set(cacheKey, payload);
+        return payload;
+      });
+    });
+  }
+
   function evictCustom(id) {
     decodedCache.delete(id);
+    pcmCache.delete("custom:" + id);
   }
 
   window.SoundboardAudio = Object.freeze({
     BUILTIN_SOUNDS: BUILTIN_SOUNDS,
+    MIX_LIMITS: Object.freeze({
+      sampleRate: MIX_SAMPLE_RATE,
+      channels: MIX_CHANNELS,
+      maxDurationMs: MIX_MAX_DURATION_MS,
+      maxSamples: MIX_MAX_SAMPLES,
+      maxBytes: MIX_MAX_BYTES,
+      maxBase64Len: MIX_MAX_BASE64_LEN
+    }),
+    isOfflineSupported: function () { return Boolean(OfflineAudioCtxCtor); },
     getBuiltin: function (id) { return builtinMap.get(id) || null; },
     setVolume: setVolume,
     setMuted: setMuted,
     stopAll: stopAll,
     playBuiltin: playBuiltin,
     playCustom: playCustom,
+    renderBuiltinPcm16: renderBuiltinPcm16,
+    renderCustomPcm16: renderCustomPcm16,
     decodeAudio: decodeAudio,
     evictCustom: evictCustom,
     arrayBufferToBase64: arrayBufferToBase64

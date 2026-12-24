@@ -17,6 +17,14 @@
   const GLOBAL_MIN_GAP_MS = 120;
   const OWN_ECHO_SUPPRESS_MS = 2500;
   const SYNC_EVENT_COOLDOWN_MS = 700;
+  const VOICE_MIX_SAMPLE_RATE = 48000;
+  const VOICE_MIX_CHANNELS = 1;
+  const VOICE_MIX_MAX_DURATION_MS = 5000;
+  const VOICE_MIX_MAX_BYTES = 524288; // 512 KiB
+  const VOICE_MIX_MAX_BASE64_LEN = 700000;
+  const VOICE_MIX_DEFAULT_COOLDOWN_MS = 1500;
+  const BASE64_PADDED_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/;
+  const CLIP_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
   const SOUND_ID_RE = /^[a-z0-9._-]{1,64}$/;
 
   const CATEGORY_LABELS = Object.freeze({
@@ -35,6 +43,10 @@
     currentChannel: null,
     voiceState: null,
     mode: "local",
+    voiceMix: false,
+    voiceMixUnsupported: false,
+    voiceMixCooldownUntil: 0,
+    toastTimer: null,
     autoPlay: true,
     muted: false,
     volume: 75,
@@ -58,8 +70,10 @@
     badgeChannel: document.getElementById("badge-channel"),
     badgeVoice: document.getElementById("badge-voice"),
     banner: document.getElementById("banner"),
+    toast: document.getElementById("toast"),
     modeLocal: document.getElementById("mode-local"),
     modeSync: document.getElementById("mode-sync"),
+    btnVoiceMix: document.getElementById("btn-voice-mix"),
     btnAutoplay: document.getElementById("btn-autoplay"),
     btnMute: document.getElementById("btn-mute"),
     btnStop: document.getElementById("btn-stop"),
@@ -132,6 +146,33 @@
     els.banner.hidden = false;
     els.banner.textContent = text;
     els.banner.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function showToast(text, kind, durationMs) {
+    if (!els.toast) return;
+    if (state.toastTimer !== null) {
+      window.clearTimeout(state.toastTimer);
+      state.toastTimer = null;
+    }
+    if (!text) {
+      els.toast.hidden = true;
+      els.toast.textContent = "";
+      els.toast.classList.remove("is-info", "is-warn", "is-error", "is-ok");
+      return;
+    }
+    els.toast.textContent = text;
+    els.toast.classList.remove("is-info", "is-warn", "is-error", "is-ok");
+    if (kind === "info" || kind === "warn" || kind === "error" || kind === "ok") {
+      els.toast.classList.add("is-" + kind);
+    }
+    els.toast.hidden = false;
+    const ms = typeof durationMs === "number" && durationMs > 0 ? durationMs : 4500;
+    state.toastTimer = window.setTimeout(function () {
+      state.toastTimer = null;
+      els.toast.hidden = true;
+      els.toast.textContent = "";
+      els.toast.classList.remove("is-info", "is-warn", "is-error", "is-ok");
+    }, ms);
   }
 
   function setImportStatus(text, kind) {
@@ -248,9 +289,14 @@
     }
   }
 
+  function canUseVoiceMix() {
+    return state.bridgeReady && hasPerm("voice.state") && !state.voiceMixUnsupported && AUDIO.isOfflineSupported();
+  }
+
   function renderControls() {
     const canSend = hasPerm("message.send");
     const canReadMsg = hasPerm("message.read");
+    const voiceMixAvailable = canUseVoiceMix();
     if (!canSend && state.mode === "sync") {
       state.mode = "local";
     }
@@ -268,6 +314,23 @@
       els.modeSync.title = "未授予 message.send 权限";
     } else {
       els.modeSync.title = "播放并向当前频道发送同步音效标记";
+    }
+
+    const voiceMixActive = state.voiceMix && voiceMixAvailable;
+    els.btnVoiceMix.disabled = !voiceMixAvailable;
+    els.btnVoiceMix.classList.toggle("is-active", voiceMixActive);
+    els.btnVoiceMix.setAttribute("aria-pressed", String(voiceMixActive));
+    els.btnVoiceMix.textContent = "混入语音: " + (voiceMixActive ? "开" : "关");
+    if (!state.bridgeReady) {
+      els.btnVoiceMix.title = "预览模式下无 RushHushPluginBridge，无法调用 voice.playClip";
+    } else if (!hasPerm("voice.state")) {
+      els.btnVoiceMix.title = "未授予 voice.state 权限，无法混入语音频道";
+    } else if (!AUDIO.isOfflineSupported()) {
+      els.btnVoiceMix.title = "当前环境不支持 OfflineAudioContext";
+    } else if (state.voiceMixUnsupported) {
+      els.btnVoiceMix.title = "当前桌面端版本不支持 voice.playClip";
+    } else {
+      els.btnVoiceMix.title = "将触发的音效以 48kHz 单声道 PCM16LE（≤5s / ≤512 KiB）混入语音频道（voice.playClip）";
     }
 
     els.btnAutoplay.disabled = state.bridgeReady && !canReadMsg;
@@ -316,6 +379,7 @@
   function savePrefs() {
     const prefs = {
       mode: state.mode,
+      voiceMix: state.voiceMix,
       autoPlay: state.autoPlay,
       muted: state.muted,
       volume: state.volume,
@@ -558,6 +622,146 @@
       })
       .catch(function (err) {
         addLog("错误", "warn", "播放失败: " + (err && err.message ? err.message : String(err)));
+      });
+
+    if (source === "user" && state.voiceMix && canUseVoiceMix() && !state.muted) {
+      sendVoicePlayClip(pad);
+    }
+  }
+
+  function isUnsupportedPlayClipError(code, msg) {
+    if (
+      code === "PLUGIN_BRIDGE_METHOD_NOT_FOUND" ||
+      code === "PLUGIN_BRIDGE_UNKNOWN_METHOD" ||
+      code === "PLUGIN_BRIDGE_UNSUPPORTED" ||
+      code === "PLUGIN_BRIDGE_NOT_IMPLEMENTED"
+    ) {
+      return true;
+    }
+    return /unknown method|not found|not supported|unsupported|not implemented/i.test(String(msg || ""));
+  }
+
+  function sendVoicePlayClip(pad) {
+    if (!state.bridgeReady || !hasPerm("voice.state") || state.voiceMixUnsupported) {
+      return;
+    }
+    if (state.voiceState && state.voiceState.inVoice === false) {
+      const msg = "未加入语音频道，已仅本地播放 / 同步。";
+      addLog("未混入", "warn", pad.name + " · 未加入语音频道");
+      showToast(msg, "info", 3500);
+      return;
+    }
+    const now = Date.now();
+    if (now < state.voiceMixCooldownUntil) {
+      const waitSec = ((state.voiceMixCooldownUntil - now) / 1000).toFixed(1);
+      const msg = "语音频道混音冷却中（剩余 " + waitSec + "s），已继续本地试听 / 同步。";
+      addLog("混音冷却", "warn", pad.name + " · 剩余 " + waitSec + "s");
+      showToast(msg, "warn", 3200);
+      return;
+    }
+
+    let renderPromise;
+    if (pad.kind === "builtin") {
+      renderPromise = AUDIO.renderBuiltinPcm16(pad.id);
+    } else {
+      const b64 = state.customDataMap.get(pad.id);
+      if (!b64) {
+        addLog("未混入", "warn", pad.name + " · 自定义音频数据不可用");
+        showToast("自定义音频数据不可用，无法混入语音频道。", "warn", 4000);
+        return;
+      }
+      renderPromise = AUDIO.renderCustomPcm16(pad.id, b64);
+    }
+
+    renderPromise
+      .then(function (clip) {
+        if (
+          !clip ||
+          clip.sampleRate !== VOICE_MIX_SAMPLE_RATE ||
+          clip.channels !== VOICE_MIX_CHANNELS ||
+          clip.durationMs > VOICE_MIX_MAX_DURATION_MS ||
+          clip.bytes > VOICE_MIX_MAX_BYTES ||
+          typeof clip.pcm16Base64 !== "string" ||
+          clip.pcm16Base64.length < 4 ||
+          clip.pcm16Base64.length > VOICE_MIX_MAX_BASE64_LEN ||
+          !BASE64_PADDED_RE.test(clip.pcm16Base64)
+        ) {
+          throw new Error("渲染的 PCM16 片段超出 voice.playClip 约束（≤5s / ≤512 KiB / 48kHz 单声道）");
+        }
+        const gain = Math.max(0, Math.min(1, state.volume / 100));
+        const params = {
+          pcm16Base64: clip.pcm16Base64,
+          sampleRate: VOICE_MIX_SAMPLE_RATE,
+          channels: VOICE_MIX_CHANNELS,
+          gain: gain
+        };
+        if (typeof pad.id === "string" && CLIP_ID_RE.test(pad.id)) {
+          params.clipId = pad.id;
+        }
+        return bridgeCall("voice.playClip", params).then(function (res) {
+          return { res: res, clip: clip };
+        });
+      })
+      .then(function (outcome) {
+        const res = outcome.res || {};
+        const clip = outcome.clip;
+        if (res.accepted === true) {
+          const cdMs = typeof res.cooldownMs === "number" && res.cooldownMs >= 0
+            ? res.cooldownMs
+            : VOICE_MIX_DEFAULT_COOLDOWN_MS;
+          state.voiceMixCooldownUntil = Date.now() + cdMs;
+          const durLabel = (Math.max(0, res.durationMs || clip.durationMs) / 1000).toFixed(1) + "s";
+          const suffix = clip.truncated ? "（已截断至 5.0s）" : "";
+          addLog("语音混音", "sync", pad.name + " · " + durLabel + suffix);
+          if (clip.truncated) {
+            showToast("音频超过 5s，已截断前 5.0s 混入语音频道。", "info", 3800);
+          }
+          return;
+        }
+
+        if (typeof res.cooldownMs === "number" && res.cooldownMs > 0) {
+          state.voiceMixCooldownUntil = Math.max(state.voiceMixCooldownUntil, Date.now() + res.cooldownMs);
+          const waitSec = (res.cooldownMs / 1000).toFixed(1);
+          addLog("混音冷却", "warn", pad.name + " · 宿主冷却中 (" + waitSec + "s)");
+          showToast("宿主 voice.playClip 冷却中（剩余 " + waitSec + "s），已仅本地播放 / 同步。", "warn", 3500);
+          return;
+        }
+
+        const reason = state.voiceState && !state.voiceState.inVoice
+          ? "当前未加入语音频道"
+          : "桌面端设置中未开启「允许已授权插件向语音频道注入短音效（voice.playClip）」或未在语音频道";
+        addLog("未混入", "warn", pad.name + " · " + reason);
+        showToast("无法混入语音频道：" + reason + "。已继续本地试听 / 同步。", "warn", 5000);
+      })
+      .catch(function (err) {
+        const code = err && err.code ? String(err.code) : "";
+        const msg = err && err.message ? String(err.message) : String(err || "未知错误");
+        if (code === "PLUGIN_BRIDGE_PERMISSION_DENIED") {
+          state.granted.delete("voice.state");
+          state.voiceMix = false;
+          renderControls();
+          savePrefs();
+          addLog("拒绝混音", "warn", "未授予 voice.state 权限，已关闭混入语音");
+          showToast("未授予 voice.state 权限，已关闭语音频道混音。", "error", 5000);
+          return;
+        }
+        if (code === "PLUGIN_BRIDGE_RATE_LIMITED") {
+          state.voiceMixCooldownUntil = Math.max(state.voiceMixCooldownUntil, Date.now() + VOICE_MIX_DEFAULT_COOLDOWN_MS);
+          addLog("混音限流", "warn", pad.name + " · 请求过快");
+          showToast("voice.playClip 请求过快，请稍后再试。", "warn", 3800);
+          return;
+        }
+        if (isUnsupportedPlayClipError(code, msg)) {
+          state.voiceMixUnsupported = true;
+          state.voiceMix = false;
+          renderControls();
+          addLog("不支持", "warn", "当前桌面端不支持 voice.playClip");
+          showToast("当前桌面端不支持 voice.playClip，已继续本地试听 / 频道同步。", "warn", 5500);
+          return;
+        }
+        const detail = code ? code + ": " + msg : msg;
+        addLog("混音失败", "warn", pad.name + " · " + detail);
+        showToast("语音频道混音失败：" + detail, "error", 4800);
       });
   }
 
@@ -886,6 +1090,7 @@
 
         if (prefs) {
           if (prefs.mode === "sync" || prefs.mode === "local") state.mode = prefs.mode;
+          if (typeof prefs.voiceMix === "boolean") state.voiceMix = prefs.voiceMix;
           if (typeof prefs.autoPlay === "boolean") state.autoPlay = prefs.autoPlay;
           if (typeof prefs.muted === "boolean") state.muted = prefs.muted;
           if (typeof prefs.volume === "number") {
@@ -932,6 +1137,21 @@
       savePrefs();
       if (!state.bridgeReady) {
         addLog("提示", "warn", "预览模式未连接 RushHush 宿主，同步模式仅演示界面状态。");
+      }
+    });
+
+    els.btnVoiceMix.addEventListener("click", function () {
+      if (!canUseVoiceMix()) {
+        showToast("当前环境不支持语音频道混音（voice.playClip）。", "warn", 3800);
+        return;
+      }
+      state.voiceMix = !state.voiceMix;
+      renderControls();
+      savePrefs();
+      if (state.voiceMix) {
+        showToast("已开启混入语音频道（voice.playClip）：需同时在桌面端设置开启「允许已授权插件向语音频道注入短音效」并加入语音频道。", "info", 5000);
+      } else {
+        showToast("已关闭混入语音频道，仅本地试听 / 频道同步。", "info", 2800);
       }
     });
 
@@ -1035,6 +1255,10 @@
     });
 
     BRIDGE.on("bridge.closing", function () {
+      if (state.toastTimer !== null) {
+        window.clearTimeout(state.toastTimer);
+        state.toastTimer = null;
+      }
       AUDIO.stopAll();
     });
 

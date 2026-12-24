@@ -2,12 +2,12 @@
   "apiVersion": 2,
   "id": "rushhush.soundboard",
   "name": "Soundboard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "web-extension",
   "platforms": [
     "desktop"
   ],
-  "description": "开黑音效台插件：内置 10 个 WebAudio 实时合成音效垫，支持本地短音频导入与频道同步播报（严格 CSP 与 graphite-dark 主题适配）。",
+  "description": "开黑音效台插件：内置 10 个 WebAudio 实时合成音效垫，支持本地短音频导入、频道同步播报及可选 voice.playClip 语音频道混音（严格 CSP 与 graphite-dark 主题适配）。",
   "author": {
     "name": "RushHush",
     "url": "https://github.com/RushHush"
