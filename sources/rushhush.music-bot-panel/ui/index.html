@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-rh-theme="graphite-dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'">
+  <title>Music Bot 控制台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="mb-shell">
+    <header class="mb-header">
+      <div class="mb-title-group">
+        <div class="mb-logo" aria-hidden="true">MB</div>
+        <div>
+          <h1 class="mb-title">Music Bot 控制台</h1>
+          <p class="mb-subtitle">可视化点歌 · 播放与循环控制 · 实时队列同步（配合服务端 <code>rushhush.music-bot</code>）</p>
+        </div>
+      </div>
+      <div class="mb-status-group" role="status" aria-live="polite">
+        <span id="badge-env" class="mb-badge mb-badge-preview">预览模式</span>
+        <span id="badge-channel" class="mb-badge mb-badge-neutral">未选择频道</span>
+        <span id="badge-bot-state" class="mb-badge mb-badge-neutral">已停止</span>
+      </div>
+    </header>
+
+    <div id="banner" class="mb-banner" role="alert" hidden></div>
+    <div id="toast" class="mb-toast" role="status" aria-live="polite" hidden></div>
+
+    <main class="mb-main">
+      <section class="mb-panel mb-now-panel" aria-label="当前播放与控制">
+        <div class="mb-now-top">
+          <div class="mb-now-info">
+            <div id="eq-bars" class="mb-eq" aria-hidden="true">
+              <span class="mb-eq-bar"></span>
+              <span class="mb-eq-bar"></span>
+              <span class="mb-eq-bar"></span>
+            </div>
+            <div class="mb-now-text">
+              <div class="mb-now-meta">
+                <span class="mb-label">正在播放</span>
+                <span id="badge-loop" class="mb-badge mb-badge-neutral">循环: off</span>
+                <span id="sync-meta" class="mb-sync-meta">未同步</span>
+              </div>
+              <h2 id="now-title" class="mb-now-title">暂无播放曲目</h2>
+            </div>
+          </div>
+          <button id="btn-refresh-queue" type="button" class="mb-btn mb-btn-secondary">刷新队列</button>
+        </div>
+
+        <div class="mb-transport-row">
+          <div class="mb-transport-btns" role="group" aria-label="播放控制">
+            <button id="btn-pause" type="button" class="mb-btn mb-btn-secondary">暂停</button>
+            <button id="btn-resume" type="button" class="mb-btn mb-btn-primary">继续</button>
+            <button id="btn-skip" type="button" class="mb-btn mb-btn-secondary">切歌</button>
+            <button id="btn-stop" type="button" class="mb-btn mb-btn-danger">停止清空</button>
+          </div>
+
+          <div class="mb-loop-group" role="group" aria-label="循环模式">
+            <span class="mb-loop-label">循环</span>
+            <button type="button" class="mb-seg-btn is-active" data-loop="off">不循环</button>
+            <button type="button" class="mb-seg-btn" data-loop="one">单曲</button>
+            <button type="button" class="mb-seg-btn" data-loop="all">列表</button>
+          </div>
+        </div>
+
+        <p class="mb-volume-tip">
+          提示：个人收听音量（0–150%）可在主界面右侧「成员音量与隐私」中单独调节 <code>bot:music</code>。
+        </p>
+      </section>
+
+      <section class="mb-panel" aria-label="点歌与加入队列">
+        <div class="mb-panel-header">
+          <div>
+            <h2 class="mb-panel-title">点歌 / 加入队列</h2>
+            <p class="mb-panel-desc">支持 HTTP / HTTPS 音频直链（Ogg/Opus 或服务端安装 <code>ffmpeg</code> 后的 MP3/FLAC/AAC/M4A）及服务端白名单本地路径。</p>
+          </div>
+        </div>
+        <form id="play-form" class="mb-play-form" novalidate>
+          <div class="mb-form-grid">
+            <label class="mb-field mb-field-grow">
+              <span class="mb-field-label">音频直链或服务器本地路径</span>
+              <input id="input-source" type="text" class="mb-input" placeholder="粘贴 HTTP / HTTPS 音频直链或本地路径" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="mb-field mb-field-title">
+              <span class="mb-field-label">显示名称（可选）</span>
+              <input id="input-title" type="text" class="mb-input" maxlength="80" placeholder="用于收藏与历史记录">
+            </label>
+          </div>
+          <div class="mb-form-actions">
+            <button id="btn-play" type="submit" class="mb-btn mb-btn-primary">加入播放</button>
+            <button id="btn-save-fav" type="button" class="mb-btn mb-btn-secondary">仅收藏</button>
+            <span id="form-feedback" class="mb-feedback" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+
+      <div class="mb-grid-2">
+        <section class="mb-panel" aria-label="当前播放队列">
+          <div class="mb-panel-header">
+            <h2 class="mb-panel-title">当前播放队列</h2>
+            <span id="queue-count" class="mb-badge mb-badge-neutral">0 首待播</span>
+          </div>
+          <div id="queue-list" class="mb-list" role="list"></div>
+          <p id="queue-empty" class="mb-empty">队列为空。输入直链点歌，或点击右侧「收藏歌单」一键播放。</p>
+        </section>
+
+        <section class="mb-panel" aria-label="收藏歌单与最近点歌">
+          <div class="mb-panel-header">
+            <div class="mb-tabs" role="tablist" aria-label="歌单切换">
+              <button id="tab-favorites" type="button" class="mb-tab is-active" role="tab" aria-selected="true">收藏歌单 <span id="fav-count" class="mb-tab-count">0</span></button>
+              <button id="tab-history" type="button" class="mb-tab" role="tab" aria-selected="false">最近点歌 <span id="hist-count" class="mb-tab-count">0</span></button>
+            </div>
+            <span id="storage-hint" class="mb-sync-meta">本地保存</span>
+          </div>
+          <div id="saved-list" class="mb-list" role="list"></div>
+          <p id="saved-empty" class="mb-empty">暂无收藏曲目。点歌时填写链接并点击「仅收藏」或从最近记录中添加。</p>
+        </section>
+      </div>
+
+      <section class="mb-panel" aria-label="机器人反馈日志">
+        <div class="mb-panel-header">
+          <h2 class="mb-panel-title">Bot 反馈日志</h2>
+          <button id="btn-clear-log" type="button" class="mb-btn mb-btn-ghost">清空</button>
+        </div>
+        <div id="log-list" class="mb-log-list" role="log" aria-live="polite"></div>
+        <p id="log-empty" class="mb-empty">暂无日志。发送指令后这里将显示 Music Bot 的实时响应。</p>
+      </section>
+    </main>
+  </div>
+
+  <script src="parser.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

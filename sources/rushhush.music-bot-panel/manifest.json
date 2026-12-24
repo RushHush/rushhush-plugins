@@ -1,0 +1,35 @@
+{
+  "apiVersion": 2,
+  "id": "rushhush.music-bot-panel",
+  "name": "Music Bot Panel",
+  "version": "0.1.0",
+  "kind": "web-extension",
+  "platforms": [
+    "desktop"
+  ],
+  "description": "频道音乐机器人桌面控制台：可视化点歌（HTTP/HTTPS 音频直链）、播放/暂停/切歌/停止、循环模式切换（off/one/all）、实时队列解析、收藏歌单与最近点歌持久化及机器人日志（配合服务端 rushhush.music-bot 使用）。",
+  "author": {
+    "name": "RushHush",
+    "url": "https://github.com/RushHush"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/RushHush/rushhush-plugins",
+  "ui": {
+    "mode": "webview",
+    "entry": "ui/index.html",
+    "slots": [
+      "WorkspaceCustomTab",
+      "VoiceDockAction",
+      "SettingsPluginPanel"
+    ]
+  },
+  "permissions": [
+    "voice.state",
+    "channel.read",
+    "message.read",
+    "message.send",
+    "storage.kv",
+    "ui.slots"
+  ],
+  "autoStart": false
+}

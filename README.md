@@ -35,6 +35,11 @@ rushhush-plugins/
 | :--- | :--- | :--- | :--- | :--- |
 | `rushhush.easytier` | EasyTier Mesh | `sidecar` (V1) | `desktop` | 隔离式 EasyTier Sidecar 插件，提供单进程 Game LAN TUN 与附加语音 P2P |
 | `rushhush.screenshare` | Screen Share | `sidecar` (V1/V2) | `desktop` | 进程隔离屏幕共享 Sidecar 插件（`ShmFrame` + `TextureCanvas` + VP8/H264 SFU） |
+| `rushhush.squad-toolkit` | Squad Toolkit | `wasm` (V2) | `server`, `desktop` | 跨平台 Wasm 开黑工具箱（`/roll`、`/team`、`/pick`、`/timer` 与快捷操作面板） |
+| `rushhush.soundboard` | Soundboard | `web-extension` (V2) | `desktop` | 开黑音效台（内置 10 个 WebAudio 音效垫、本地音频导入与可选 `voice.playClip` 混音） |
+| `rushhush.lan-helper` | Game LAN Helper | `web-extension` (V2) | `desktop` | 联机助手（虚拟局域网状态、常见游戏端口预设与一键分享联机地址） |
+| `rushhush.music-bot` | Channel Music Bot | `sidecar` (V2) | `server` | 服务端频道音乐机器人（LoopbackMediaBridge Opus RTP 注入与 SSRF 安全抓取） |
+| `rushhush.music-bot-panel` | Music Bot Panel | `web-extension` (V2) | `desktop` | 频道音乐机器人桌面控制台（点歌、播控、循环切换、实时队列、收藏与历史） |
 
 ## 本地构建与测试
 
